@@ -79,16 +79,37 @@ kopyalayacaksınız. Dosya adlarını **birebir aynı** yazın (uzantı yazılma
 
 ### 5. Kurulumu çalıştırın
 
-1. Düzenleyicinin üstündeki fonksiyon listesinden **`kurulumYap`**'ı seçin, **Çalıştır**'a basın.
-2. Google izin isteyecek: **İzinleri İncele → hesabınızı seçin**.
-3. "Google bu uygulamayı doğrulamadı" uyarısı çıkarsa: **Gelişmiş → EpiBlokTakip'e git (güvenli değil)**.
+> **Dikkat:** Apps Script'in üstündeki fonksiyon listesi, yalnızca **o anda açık
+> olan dosyanın** fonksiyonlarını gösterir. `Kod` dosyası açıkken listede
+> `kurulumYap` görünmez; orada `doGet` yazar. Önce soldaki dosya listesinden
+> **`Kurulum`** dosyasına tıklayın.
+
+1. Soldaki dosya listesinden **`Kurulum`** dosyasına tıklayın.
+2. Üstteki fonksiyon açılır listesinden **`kurulumYap`**'ı seçin, **Çalıştır**'a basın.
+3. Google izin isteyecek: **İzinleri İncele → hesabınızı seçin**.
+4. "Google bu uygulamayı doğrulamadı" uyarısı çıkarsa: **Gelişmiş → EpiBlokTakip'e git (güvenli değil)**.
    Bu uyarı, uygulamanın Google tarafından incelenmemiş olmasından kaynaklanır;
    kodu siz kurduğunuz için beklenen bir durumdur.
-4. İşlem bitince ekranda **admin kullanıcı adı ve geçici şifre** görünecek.
+5. İşlem bitince **admin kullanıcı adı ve geçici şifre** gösterilir.
    **Bu şifreyi not alın, bir daha gösterilmez.**
 
+**Şifre nerede görünür?** İki yerde birden yazılır:
+
+- Açık duran e-tablo sekmesinde beliren uyarı kutusunda,
+- Düzenleyicinin altındaki **Yürütme günlüğü** panelinde (`Yürütme kaydı` /
+  `Execution log`). Uyarı kutusunu kaçırdıysanız buraya bakın.
+
+**Alternatif (daha kolay) yol:** E-tablo sekmesini kapatıp yeniden açın. Üstte
+**EpiBlokTakip** menüsü belirir → **1. Kurulumu yap / tamamla**. Aynı işi yapar
+ve şifreyi bir pencerede gösterir.
+
 E-tabloya döndüğünüzde `Kayitlar`, `VAS`, `Kullanicilar`, `Log`, `Ayarlar`
-sayfalarının oluştuğunu göreceksiniz.
+sayfalarının oluştuğunu göreceksiniz. Bu sayfalar yoksa `kurulumYap` henüz
+çalışmamış demektir.
+
+> Yanlışlıkla başka bir fonksiyonu (`doGet` gibi) çalıştırıp izin verdiyseniz
+> sorun değil; hiçbir şey bozulmaz, verdiğiniz izin `kurulumYap` için de
+> geçerlidir. Yukarıdaki adımları uygulamanız yeterli.
 
 ### 6. Web uygulamasını yayına alın
 
@@ -221,6 +242,8 @@ E-tabloyu açtığınızda üstte **EpiBlokTakip** menüsü belirir:
 | Belirti | Çözüm |
 |---|---|
 | `"Kayitlar" sayfası bulunamadı` | `kurulumYap` çalıştırılmamış. Apps Script'ten veya e-tablo menüsünden çalıştırın. |
+| Fonksiyon listesinde `kurulumYap` yok, `doGet` yazıyor | Liste yalnızca açık dosyanın fonksiyonlarını gösterir. Soldan **`Kurulum`** dosyasına tıklayın. |
+| Kurulum çalıştı ama geçici şifreyi göremedim | Düzenleyicinin altındaki **Yürütme günlüğü**'ne bakın. Orada da yoksa e-tablo → **EpiBlokTakip → Şifre sıfırla** ile yeni şifre üretin. |
 | Giriş ekranı geliyor ama giriş olmuyor | Şifre sıfırlayın: e-tablo → **EpiBlokTakip → Şifre sıfırla**. |
 | Hesap kilitlendi | 15 dakika bekleyin veya menüden şifre sıfırlayın. |
 | Değişiklikler kullanıcılara yansımıyor | **Dağıt → Dağıtımları yönet → Yeni sürüm** adımı atlanmış. |
