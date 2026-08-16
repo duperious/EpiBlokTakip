@@ -1,0 +1,10 @@
+{
+  "name": "epiblok-takip",
+  "version": "1.0.0",
+  "description": "Anestezi kliniği için epidural/perinöral kateter ve sinir bloğu takip uygulaması (Google Apps Script)",
+  "private": true,
+  "scripts": {
+    "test": "node test/testler.js"
+  },
+  "license": "MIT"
+}

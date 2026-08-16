@@ -1,0 +1,1085 @@
+<script>
+/* =====================================================================
+ * EpiBlokTakip - tarayıcı tarafı uygulama
+ * Tüm sunucu çağrıları google.script.run üzerinden api() fonksiyonuna gider.
+ * ===================================================================== */
+
+var durum = {
+  token: null,
+  kullanici: null,
+  listeler: {},
+  ayarlar: {},
+  gorunum: 'panel',
+  sonListe: [],
+  bekleyen: 0
+};
+
+var TOKEN_ANAHTARI = 'epiblok_token';
+
+/* ------------------------- yardımcılar ------------------------- */
+
+function el(kimlik) { return document.getElementById(kimlik); }
+
+function esc(deger) {
+  if (deger === null || deger === undefined) return '';
+  return String(deger)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function bildir(mesaj, tur) {
+  var kutu = el('bildirim');
+  kutu.textContent = mesaj;
+  kutu.className = 'bildirim' + (tur ? ' ' + tur : '');
+  clearTimeout(bildir.zaman);
+  bildir.zaman = setTimeout(function () { kutu.classList.add('gizli'); }, tur === 'hata' ? 6000 : 3200);
+}
+
+function yukleniyorAc(ac) {
+  durum.bekleyen += ac ? 1 : -1;
+  if (durum.bekleyen < 0) durum.bekleyen = 0;
+  el('yukleniyor').classList.toggle('gizli', durum.bekleyen === 0);
+}
+
+/** Sunucudaki api() fonksiyonunu çağırır. */
+function cagir(islem, veri) {
+  yukleniyorAc(true);
+  return new Promise(function (coz, redet) {
+    google.script.run
+      .withSuccessHandler(function (yanit) {
+        yukleniyorAc(false);
+        if (!yanit || !yanit.ok) {
+          var mesaj = (yanit && yanit.mesaj) ? yanit.mesaj : 'Bilinmeyen bir hata oluştu.';
+          if (yanit && yanit.kod === 'YETKISIZ') oturumuBitir(mesaj);
+          redet(new Error(mesaj));
+          return;
+        }
+        coz(yanit.veri);
+      })
+      .withFailureHandler(function (hata) {
+        yukleniyorAc(false);
+        redet(new Error(hata && hata.message ? hata.message : 'Sunucuya ulaşılamadı.'));
+      })
+      .api({ islem: islem, veri: veri || {}, token: durum.token });
+  });
+}
+
+function hataGoster(hata) { bildir(hata.message || String(hata), 'hata'); }
+
+/** "2026-08-16T14:30" -> "16.08.2026 14:30" */
+function zamanBicimle(metin, sadeceGun) {
+  if (!metin) return '—';
+  var p = String(metin).split('T');
+  var g = p[0].split('-');
+  if (g.length !== 3) return metin;
+  var tarih = g[2] + '.' + g[1] + '.' + g[0];
+  return (sadeceGun || !p[1]) ? tarih : tarih + ' ' + p[1].slice(0, 5);
+}
+
+/** Saat sayısını "3 gün 4 sa" biçimine çevirir. */
+function sureBicimle(saat) {
+  if (saat === null || saat === undefined || saat === '') return '—';
+  var toplam = Math.floor(Number(saat));
+  var gun = Math.floor(toplam / 24);
+  var kalan = toplam % 24;
+  if (gun <= 0) return kalan + ' sa';
+  return gun + ' gün' + (kalan ? ' ' + kalan + ' sa' : '');
+}
+
+function vasSinifi(deger) {
+  var n = Number(deger);
+  if (deger === '' || isNaN(n)) return '';
+  return n >= 7 ? 'vas-7' : n >= 4 ? 'vas-4' : 'vas-0';
+}
+
+function vasRozet(deger) {
+  if (deger === '' || deger === null || deger === undefined) return '<span style="color:var(--soluk)">—</span>';
+  return '<span class="vas-nokta ' + vasSinifi(deger) + '">' + esc(deger) + '</span>';
+}
+
+function simdiYerel() {
+  var d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
+function gunEkle(gunSayisi) {
+  var d = new Date();
+  d.setDate(d.getDate() + gunSayisi);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+
+function secenekleriDoldur(elemanId, secenekler, bosEtiket) {
+  var eleman = el(elemanId);
+  if (!eleman) return;
+  var html = bosEtiket !== undefined ? '<option value="">' + esc(bosEtiket) + '</option>' : '';
+  (secenekler || []).forEach(function (s) {
+    html += '<option value="' + esc(s) + '">' + esc(s) + '</option>';
+  });
+  eleman.innerHTML = html;
+}
+
+function datalistDoldur(elemanId, secenekler) {
+  var eleman = el(elemanId);
+  if (!eleman) return;
+  eleman.innerHTML = (secenekler || []).map(function (s) {
+    return '<option value="' + esc(s) + '"></option>';
+  }).join('');
+}
+
+/* ------------------------- oturum ------------------------- */
+
+document.addEventListener('DOMContentLoaded', function () {
+  olaylariBagla();
+  var kayitliToken = null;
+  try { kayitliToken = window.localStorage.getItem(TOKEN_ANAHTARI); } catch (e) { /* özel mod */ }
+
+  if (kayitliToken) {
+    durum.token = kayitliToken;
+    cagir('oturumBilgisi')
+      .then(uygulamayiBaslat)
+      .catch(function () { girisEkraniniGoster(); });
+  } else {
+    girisEkraniniGoster();
+  }
+});
+
+function girisEkraniniGoster() {
+  durum.token = null;
+  try { window.localStorage.removeItem(TOKEN_ANAHTARI); } catch (e) { /* yoksay */ }
+  el('uygulama').classList.add('gizli');
+  el('girisEkrani').classList.remove('gizli');
+  el('girisSifre').value = '';
+  setTimeout(function () { el('girisKullanici').focus(); }, 150);
+}
+
+function oturumuBitir(mesaj) {
+  girisEkraniniGoster();
+  if (mesaj) {
+    el('girisHata').textContent = mesaj;
+    el('girisHata').classList.remove('gizli');
+  }
+}
+
+function uygulamayiBaslat(veri) {
+  durum.kullanici = veri.kullanici;
+  durum.listeler = veri.listeler || {};
+  durum.ayarlar = veri.ayarlar || {};
+
+  el('girisEkrani').classList.add('gizli');
+  el('uygulama').classList.remove('gizli');
+  el('kullaniciAdiEtiket').textContent = veri.kullanici.adSoyad || veri.kullanici.kullaniciAdi;
+  el('klinikBasligi').textContent = durum.ayarlar.klinikAdi || '';
+
+  document.querySelectorAll('.yonetici').forEach(function (e) {
+    e.classList.toggle('gizli', durum.kullanici.rol !== 'admin');
+  });
+
+  formListeleriniDoldur();
+  gorunumDegistir('panel');
+}
+
+/* ------------------------- olay bağlama ------------------------- */
+
+function olaylariBagla() {
+  el('girisFormu').addEventListener('submit', girisGonder);
+
+  document.querySelectorAll('.sekme').forEach(function (dugme) {
+    dugme.addEventListener('click', function () { gorunumDegistir(dugme.dataset.gorunum); });
+  });
+
+  el('yenileDugmesi').addEventListener('click', function () { gorunumuYenile(); });
+
+  el('kullaniciDugmesi').addEventListener('click', function (olay) {
+    olay.stopPropagation();
+    el('kullaniciAcilir').classList.toggle('gizli');
+  });
+  document.addEventListener('click', function () { el('kullaniciAcilir').classList.add('gizli'); });
+
+  el('kullaniciAcilir').addEventListener('click', function (olay) {
+    var eylem = olay.target.dataset.eylem;
+    if (eylem === 'cikis') cikisYap();
+    if (eylem === 'sifreDegistir') sifreDegistirKatmani();
+    if (eylem === 'ayarlar') gorunumDegistir(durum.kullanici.rol === 'admin' ? 'ayar' : 'panel');
+  });
+
+  el('kayitFormu').addEventListener('submit', kayitGonder);
+  el('formTemizle').addEventListener('click', function () { kayitFormunuHazirla(null); });
+  el('f_islemTipi').addEventListener('change', islemTipiDegisti);
+
+  ['filtreArama', 'filtreDurum', 'filtreTip', 'filtreBaslangic', 'filtreBitis'].forEach(function (kimlik) {
+    var eleman = el(kimlik);
+    eleman.addEventListener(kimlik === 'filtreArama' ? 'input' : 'change', geciktirilmisListele);
+  });
+  el('filtreSifirla').addEventListener('click', function () {
+    ['filtreArama', 'filtreDurum', 'filtreTip', 'filtreBaslangic', 'filtreBitis'].forEach(function (k) { el(k).value = ''; });
+    kayitlariYukle();
+  });
+  el('csvIndir').addEventListener('click', csvIndir);
+
+  el('raporGetir').addEventListener('click', raporYukle);
+  document.querySelectorAll('[data-hizli]').forEach(function (dugme) {
+    dugme.addEventListener('click', function () {
+      el('raporBaslangic').value = gunEkle(-Number(dugme.dataset.hizli));
+      el('raporBitis').value = gunEkle(0);
+      raporYukle();
+    });
+  });
+
+  el('ayarKaydet').addEventListener('click', ayarlariKaydet);
+  el('kullaniciEkleAc').addEventListener('click', kullaniciEkleKatmani);
+  el('logGetir').addEventListener('click', loglariYukle);
+
+  el('katmanKapat').addEventListener('click', katmaniKapat);
+  el('katman').addEventListener('click', function (olay) {
+    if (olay.target === el('katman')) katmaniKapat();
+  });
+  document.addEventListener('keydown', function (olay) {
+    if (olay.key === 'Escape') katmaniKapat();
+  });
+}
+
+function girisGonder(olay) {
+  olay.preventDefault();
+  el('girisHata').classList.add('gizli');
+  el('girisDugmesi').disabled = true;
+
+  cagir('girisYap', {
+    kullaniciAdi: el('girisKullanici').value,
+    sifre: el('girisSifre').value
+  }).then(function (sonuc) {
+    durum.token = sonuc.token;
+    try { window.localStorage.setItem(TOKEN_ANAHTARI, sonuc.token); } catch (e) { /* yoksay */ }
+    el('girisDugmesi').disabled = false;
+    return cagir('oturumBilgisi').then(function (veri) {
+      uygulamayiBaslat(veri);
+      if (sonuc.kullanici.sifreYenilensin) {
+        sifreDegistirKatmani(true);
+      }
+    });
+  }).catch(function (hata) {
+    el('girisDugmesi').disabled = false;
+    el('girisHata').textContent = hata.message;
+    el('girisHata').classList.remove('gizli');
+  });
+}
+
+function cikisYap() {
+  cagir('cikisYap').catch(function () { /* yoksay */ }).then(function () {
+    girisEkraniniGoster();
+  });
+}
+
+/* ------------------------- görünüm yönetimi ------------------------- */
+
+function gorunumDegistir(ad) {
+  durum.gorunum = ad;
+  document.querySelectorAll('.gorunum').forEach(function (bolum) {
+    bolum.classList.add('gizli');
+  });
+  el('gorunum-' + ad).classList.remove('gizli');
+  document.querySelectorAll('.sekme').forEach(function (sekme) {
+    sekme.classList.toggle('etkin', sekme.dataset.gorunum === ad);
+  });
+  window.scrollTo(0, 0);
+  gorunumuYenile();
+}
+
+function gorunumuYenile() {
+  if (durum.gorunum === 'panel') panelYukle();
+  else if (durum.gorunum === 'kayitlar') kayitlariYukle();
+  // Yeni kayıt formu yalnızca ilk açılışta hazırlanır; sekmeler arasında
+  // gidip gelen kullanıcı yarım kalan girdisini kaybetmesin.
+  else if (durum.gorunum === 'yeni') { if (!durum.formHazir) kayitFormunuHazirla(null); }
+  else if (durum.gorunum === 'rapor') { if (!el('raporIcerik').innerHTML) { el('raporBaslangic').value = gunEkle(-30); el('raporBitis').value = gunEkle(0); raporYukle(); } }
+  else if (durum.gorunum === 'ayar') ayarGorunumunuYukle();
+}
+
+/* ------------------------- panel ------------------------- */
+
+function panelYukle() {
+  cagir('panel').then(function (veri) {
+    durum.ayarlar = veri.ayarlar || durum.ayarlar;
+    ozetKartlariCiz(veri.ozet);
+
+    el('aktifSayaci').textContent = veri.aktifKateterler.length;
+    el('bugunSayaci').textContent = veri.bugunkuler.length;
+
+    listeCiz('aktifKateterListesi', veri.aktifKateterler,
+      'Şu anda takılı kateter kaydı yok.');
+    listeCiz('bugunListesi', veri.bugunkuler,
+      'Bugün henüz işlem kaydedilmedi.');
+
+    haftalikCiz(veri.haftalik);
+  }).catch(hataGoster);
+}
+
+function ozetKartlariCiz(ozet) {
+  var kartlar = [
+    { etiket: 'Takılı kateter', sayi: ozet.aktifKateter, sinif: 'ana-renk', filtre: 'aktif' },
+    { etiket: 'Süresi uzayan', sayi: ozet.sureUyarisi, sinif: 'uyari-renk', filtre: 'uyari' },
+    { etiket: 'Ağrısı yüksek', sayi: ozet.agriUyarisi, sinif: 'tehlike-renk', filtre: 'uyari' },
+    { etiket: '24 saattir takipsiz', sayi: ozet.takipUyarisi, sinif: 'uyari-renk', filtre: 'uyari' },
+    { etiket: 'Bugünkü işlem', sayi: ozet.bugunIslem, sinif: '', filtre: '' },
+    { etiket: 'Toplam kayıt', sayi: ozet.toplamKayit, sinif: '', filtre: '' }
+  ];
+
+  el('ozetKartlari').innerHTML = kartlar.map(function (k) {
+    return '<div class="ozet-kart ' + k.sinif + (k.filtre ? ' tiklanir' : '') + '"' +
+      (k.filtre ? ' data-filtre="' + k.filtre + '"' : '') + '>' +
+      '<div class="sayi">' + esc(k.sayi) + '</div>' +
+      '<div class="etiket">' + esc(k.etiket) + '</div></div>';
+  }).join('');
+
+  el('ozetKartlari').querySelectorAll('[data-filtre]').forEach(function (kart) {
+    kart.addEventListener('click', function () {
+      el('filtreDurum').value = kart.dataset.filtre;
+      gorunumDegistir('kayitlar');
+    });
+  });
+}
+
+function haftalikCiz(haftalik) {
+  var enBuyuk = Math.max.apply(null, haftalik.map(function (g) { return g.sayi; }).concat([1]));
+  el('haftalikGrafik').innerHTML = haftalik.map(function (g) {
+    var yuzde = Math.round((g.sayi / enBuyuk) * 100);
+    return '<div class="haftalik-sutun">' +
+      '<div class="haftalik-sayi">' + esc(g.sayi) + '</div>' +
+      '<div class="haftalik-cubuk" style="height:' + yuzde + '%"></div>' +
+      '<div class="haftalik-etiket">' + esc(g.etiket) + '</div></div>';
+  }).join('');
+}
+
+/* ------------------------- kayıt listesi ------------------------- */
+
+function kayitOgesiHtml(kayit) {
+  var sinif = 'oge';
+  if (kayit.sureUyarisi || kayit.takipUyarisi) sinif += ' uyarili';
+  if (kayit.agriUyarisi) sinif += ' kritik';
+  if (!kayit.sureUyarisi && !kayit.agriUyarisi && !kayit.takipUyarisi) {
+    sinif += kayit.aktifMi ? ' aktif-kateter' : ' pasif';
+  }
+
+  var rozetler = '';
+  if (kayit.aktifMi) rozetler += '<span class="etiket-rozet iyi">Takılı</span>';
+  else if (kayit.kateterMi) rozetler += '<span class="etiket-rozet">Çekildi</span>';
+  else rozetler += '<span class="etiket-rozet ana">Tek doz</span>';
+  if (kayit.taraf) rozetler += '<span class="etiket-rozet">' + esc(kayit.taraf) + '</span>';
+  if (kayit.sureUyarisi) rozetler += '<span class="etiket-rozet uyari">Süre uzun</span>';
+  if (kayit.agriUyarisi) rozetler += '<span class="etiket-rozet tehlike">VAS yüksek</span>';
+  if (kayit.takipUyarisi) rozetler += '<span class="etiket-rozet uyari">Takip yok</span>';
+
+  var kimlik = kayit.protokolNo ? 'No: ' + kayit.protokolNo : '';
+  if (kayit.hastaAdi) kimlik += (kimlik ? ' · ' : '') + kayit.hastaAdi;
+  var yer = [kayit.servis, kayit.oda].filter(Boolean).join(' / ');
+
+  var sag = kayit.kateterMi
+    ? '<div class="oge-sure">' + esc(sureBicimle(kayit.sureSaat)) + '</div>' +
+      '<div>' + (kayit.aktifMi ? 'takılı' : zamanBicimle(kayit.cekilmeZamani, true) + ' çekildi') + '</div>'
+    : '<div>' + esc(zamanBicimle(kayit.uygulamaZamani)) + '</div>';
+
+  var vasSatiri = '';
+  if (kayit.takipSayisi > 0) {
+    vasSatiri = ' · VAS ' + (kayit.sonVasIstirahat !== '' ? kayit.sonVasIstirahat : '—') +
+      '/' + (kayit.sonVasHareket !== '' ? kayit.sonVasHareket : '—');
+  }
+
+  return '<div class="' + sinif + '" data-id="' + esc(kayit.id) + '">' +
+    '<div class="oge-govde">' +
+      '<div class="oge-baslik">' + esc(kayit.islemAdi) + rozetler + '</div>' +
+      '<div class="oge-satir">' + esc(kimlik) + (yer ? ' · ' + esc(yer) : '') + '</div>' +
+      '<div class="oge-satir">' + esc(zamanBicimle(kayit.uygulamaZamani)) +
+        (kayit.uygulayan ? ' · ' + esc(kayit.uygulayan) : '') + esc(vasSatiri) + '</div>' +
+    '</div>' +
+    '<div class="oge-sag">' + sag + '</div>' +
+  '</div>';
+}
+
+function listeCiz(hedefId, kayitlar, bosMesaj) {
+  var hedef = el(hedefId);
+  if (!kayitlar || !kayitlar.length) {
+    hedef.innerHTML = '<div class="bos-durum">' + esc(bosMesaj) + '</div>';
+    return;
+  }
+  hedef.innerHTML = kayitlar.map(kayitOgesiHtml).join('');
+  hedef.querySelectorAll('.oge').forEach(function (oge) {
+    oge.addEventListener('click', function () { detayAc(oge.dataset.id); });
+  });
+}
+
+var listeZamanlayici = null;
+function geciktirilmisListele() {
+  clearTimeout(listeZamanlayici);
+  listeZamanlayici = setTimeout(kayitlariYukle, 280);
+}
+
+function filtreleriTopla() {
+  return {
+    arama: el('filtreArama').value,
+    durum: el('filtreDurum').value,
+    islemTipi: el('filtreTip').value,
+    baslangic: el('filtreBaslangic').value,
+    bitis: el('filtreBitis').value
+  };
+}
+
+function kayitlariYukle() {
+  cagir('kayitListele', filtreleriTopla()).then(function (sonuc) {
+    durum.sonListe = sonuc.kayitlar;
+    el('listeBilgi').textContent = sonuc.toplam + ' kayıt bulundu' +
+      (sonuc.toplam > sonuc.kayitlar.length ? ' (ilk ' + sonuc.kayitlar.length + ' gösteriliyor)' : '');
+    listeCiz('kayitListesi', sonuc.kayitlar, 'Bu ölçütlere uyan kayıt yok.');
+  }).catch(hataGoster);
+}
+
+/* ------------------------- yeni / düzenle formu ------------------------- */
+
+function formListeleriniDoldur() {
+  secenekleriDoldur('f_islemTipi', durum.listeler.islemTipleri, 'Seçiniz…');
+  secenekleriDoldur('f_taraf', durum.listeler.taraflar, '—');
+  secenekleriDoldur('f_kilavuz', durum.listeler.kilavuzlar, '—');
+  secenekleriDoldur('filtreTip', durum.listeler.islemTipleri, 'Tüm işlem tipleri');
+  datalistDoldur('liste_ilac', durum.listeler.ilaclar);
+  datalistDoldur('liste_uygulayan', durum.listeler.uygulayanlar);
+}
+
+function islemTipiDegisti() {
+  var tip = el('f_islemTipi').value;
+  var adlar = (durum.listeler.islemAdlari || {})[tip] || [];
+  if (tip === 'Perinöral kateter' || tip === 'Sinir bloğu (tek doz)') {
+    // Kateter ve tek doz listeleri büyük ölçüde örtüşür; ikisini de öner.
+    var digeri = (durum.listeler.islemAdlari || {})['Sinir bloğu (tek doz)'] || [];
+    adlar = adlar.concat(digeri.filter(function (a) { return adlar.indexOf(a) === -1; }));
+  }
+  datalistDoldur('liste_islemAdi', adlar);
+
+  var kateter = tip.toLowerCase().indexOf('kateter') !== -1;
+  document.querySelectorAll('.kateter-alani').forEach(function (alan) {
+    alan.classList.toggle('gizli', !kateter);
+  });
+}
+
+function kayitFormunuHazirla(kayit) {
+  durum.formHazir = true;
+  el('kayitId').value = kayit ? kayit.id : '';
+  el('kayitFormBasligi').textContent = kayit ? 'Kaydı düzenle' : 'Yeni işlem kaydı';
+  el('kayitKaydetDugmesi').textContent = kayit ? 'Değişiklikleri kaydet' : 'Kaydet';
+
+  var alanlar = ['islemTipi', 'islemAdi', 'taraf', 'seviye', 'kilavuz', 'kateterDerinlik',
+    'planlananGun', 'uygulamaZamani', 'uygulayan', 'ilac', 'dozVolum', 'infuzyon',
+    'protokolNo', 'hastaAdi', 'yas', 'cinsiyet', 'servis', 'oda', 'tani', 'notlar'];
+
+  alanlar.forEach(function (ad) {
+    var eleman = el('f_' + ad);
+    if (eleman) eleman.value = kayit ? (kayit[ad] || '') : '';
+  });
+
+  if (!kayit) {
+    el('f_uygulamaZamani').value = simdiYerel();
+    el('f_uygulayan').value = durum.kullanici.adSoyad || '';
+  }
+  islemTipiDegisti();
+}
+
+function kayitGonder(olay) {
+  olay.preventDefault();
+  var veri = {
+    id: el('kayitId').value,
+    islemTipi: el('f_islemTipi').value,
+    islemAdi: el('f_islemAdi').value,
+    taraf: el('f_taraf').value,
+    seviye: el('f_seviye').value,
+    kilavuz: el('f_kilavuz').value,
+    kateterDerinlik: el('f_kateterDerinlik').value,
+    planlananGun: el('f_planlananGun').value,
+    uygulamaZamani: el('f_uygulamaZamani').value,
+    uygulayan: el('f_uygulayan').value,
+    ilac: el('f_ilac').value,
+    dozVolum: el('f_dozVolum').value,
+    infuzyon: el('f_infuzyon').value,
+    protokolNo: el('f_protokolNo').value,
+    hastaAdi: el('f_hastaAdi').value,
+    yas: el('f_yas').value,
+    cinsiyet: el('f_cinsiyet').value,
+    servis: el('f_servis').value,
+    oda: el('f_oda').value,
+    tani: el('f_tani').value,
+    notlar: el('f_notlar').value
+  };
+
+  el('kayitKaydetDugmesi').disabled = true;
+  cagir('kayitKaydet', veri).then(function (sonuc) {
+    el('kayitKaydetDugmesi').disabled = false;
+    bildir(sonuc.yeni ? 'Kayıt eklendi.' : 'Kayıt güncellendi.', 'basari');
+    kayitFormunuHazirla(null);
+    gorunumDegistir('panel');
+  }).catch(function (hata) {
+    el('kayitKaydetDugmesi').disabled = false;
+    hataGoster(hata);
+  });
+}
+
+/* ------------------------- detay katmanı ------------------------- */
+
+function katmaniAc(baslik, html) {
+  el('katmanBaslik').textContent = baslik;
+  el('katmanIcerik').innerHTML = html;
+  el('katman').classList.remove('gizli');
+}
+
+function katmaniKapat() {
+  el('katman').classList.add('gizli');
+  el('katmanIcerik').innerHTML = '';
+}
+
+function bilgiOge(etiket, deger) {
+  if (deger === '' || deger === null || deger === undefined) return '';
+  return '<div class="bilgi-oge"><div class="b-etiket">' + esc(etiket) + '</div>' +
+    '<div class="b-deger">' + esc(deger) + '</div></div>';
+}
+
+function detayAc(kayitId) {
+  cagir('kayitDetay', { id: kayitId }).then(function (veri) {
+    detayCiz(veri.kayit, veri.takipler);
+  }).catch(hataGoster);
+}
+
+function detayCiz(kayit, takipler) {
+  var html = '';
+
+  if (kayit.sureUyarisi || kayit.agriUyarisi || kayit.takipUyarisi) {
+    var uyarilar = [];
+    if (kayit.sureUyarisi) uyarilar.push('Kateter ' + sureBicimle(kayit.sureSaat) + ' takılı — çekilme kararı gözden geçirilmeli.');
+    if (kayit.agriUyarisi) uyarilar.push('Son VAS değeri uyarı eşiğinin üzerinde.');
+    if (kayit.takipUyarisi) uyarilar.push('Son 24 saatte VAS takibi girilmemiş.');
+    html += '<div class="uyari-kutu" style="margin:0 0 14px">' + uyarilar.map(esc).join('<br>') + '</div>';
+  }
+
+  html += '<div class="bilgi-izgara">' +
+    bilgiOge('İşlem', kayit.islemAdi) +
+    bilgiOge('Tip', kayit.islemTipi) +
+    bilgiOge('Taraf', kayit.taraf) +
+    bilgiOge('Seviye', kayit.seviye) +
+    bilgiOge('Kılavuzluk', kayit.kilavuz) +
+    bilgiOge('Kateter derinliği', kayit.kateterDerinlik) +
+    bilgiOge('Uygulama', zamanBicimle(kayit.uygulamaZamani)) +
+    bilgiOge('Uygulayan', kayit.uygulayan) +
+    (kayit.kateterMi ? bilgiOge('Süre', sureBicimle(kayit.sureSaat)) : '') +
+    (kayit.planlananGun ? bilgiOge('Planlanan', kayit.planlananGun + ' gün') : '') +
+    bilgiOge('Protokol no', kayit.protokolNo) +
+    bilgiOge('Hasta', kayit.hastaAdi) +
+    bilgiOge('Yaş / cinsiyet', [kayit.yas, kayit.cinsiyet].filter(Boolean).join(' / ')) +
+    bilgiOge('Servis / oda', [kayit.servis, kayit.oda].filter(Boolean).join(' / ')) +
+    bilgiOge('Tanı', kayit.tani) +
+    bilgiOge('İlaç', kayit.ilac) +
+    bilgiOge('Doz / volüm', kayit.dozVolum) +
+    bilgiOge('İnfüzyon', kayit.infuzyon) +
+    bilgiOge('Notlar', kayit.notlar) +
+  '</div>';
+
+  if (kayit.cekilmeZamani) {
+    html += '<div class="bilgi-izgara">' +
+      bilgiOge('Çekilme', zamanBicimle(kayit.cekilmeZamani)) +
+      bilgiOge('Çeken', kayit.ceken) +
+      bilgiOge('Kateter ucu', kayit.ucTam) +
+      bilgiOge('Komplikasyon', kayit.komplikasyon) +
+      bilgiOge('Çekilme notu', kayit.cekilmeNotu) +
+    '</div>';
+  }
+
+  /* --- eylem düğmeleri --- */
+  html += '<div class="form-alt" style="justify-content:flex-start;border:0;padding:0 0 14px;flex-wrap:wrap">' +
+    '<button class="dugme birincil" data-eylem="takipEkle">+ VAS / takip ekle</button>' +
+    (kayit.aktifMi ? '<button class="dugme" data-eylem="kateterCek">Kateteri çek</button>' : '') +
+    (kayit.kateterMi && kayit.cekilmeZamani ? '<button class="dugme sade" data-eylem="kateterGeriAl">Çekilmeyi geri al</button>' : '') +
+    '<button class="dugme sade" data-eylem="duzenle">Düzenle</button>' +
+    '<button class="dugme tehlikeli" data-eylem="sil">Sil</button>' +
+  '</div>';
+
+  /* --- VAS grafiği ve tablosu --- */
+  if (takipler.length) {
+    html += vasGrafigi(kayit, takipler);
+    html += '<div class="tablo-sar"><table class="tablo"><thead><tr>' +
+      '<th>Zaman</th><th>İstirahat</th><th>Hareket</th><th>Motor</th>' +
+      '<th>Yan etki</th><th>Kurtarma</th><th>Ölçen</th><th></th></tr></thead><tbody>' +
+      takipler.slice().reverse().map(function (t) {
+        return '<tr>' +
+          '<td>' + esc(zamanBicimle(t.olcumZamani)) + '</td>' +
+          '<td>' + vasRozet(t.vasIstirahat) + '</td>' +
+          '<td>' + vasRozet(t.vasHareket) + '</td>' +
+          '<td>' + esc((t.bromage || '').split(' - ')[0] || '—') + '</td>' +
+          '<td>' + esc(t.yanEtki || '—') + '</td>' +
+          '<td>' + esc(t.kurtarmaAnaljezi || '—') + '</td>' +
+          '<td>' + esc(t.olcen || '—') + '</td>' +
+          '<td><button class="dugme sade minik" data-takipsil="' + esc(t.id) + '">Sil</button></td>' +
+        '</tr>' + (t.not ? '<tr><td colspan="8" style="color:var(--soluk);font-size:.8rem">' + esc(t.not) + '</td></tr>' : '');
+      }).join('') +
+      '</tbody></table></div>';
+  } else {
+    html += '<div class="bos-durum">Henüz takip ölçümü girilmemiş.</div>';
+  }
+
+  katmaniAc(kayit.islemAdi + (kayit.protokolNo ? ' · ' + kayit.protokolNo : ''), html);
+
+  var icerik = el('katmanIcerik');
+  icerik.querySelectorAll('[data-eylem]').forEach(function (dugme) {
+    dugme.addEventListener('click', function () {
+      var eylem = dugme.dataset.eylem;
+      if (eylem === 'takipEkle') takipFormuAc(kayit);
+      if (eylem === 'kateterCek') kateterCekFormuAc(kayit);
+      if (eylem === 'kateterGeriAl') kateterGeriAl(kayit);
+      if (eylem === 'duzenle') { katmaniKapat(); gorunumDegistir('yeni'); kayitFormunuHazirla(kayit); }
+      if (eylem === 'sil') kayitSil(kayit);
+    });
+  });
+  icerik.querySelectorAll('[data-takipsil]').forEach(function (dugme) {
+    dugme.addEventListener('click', function () {
+      if (!window.confirm('Bu takip ölçümü silinsin mi?')) return;
+      cagir('takipSil', { id: dugme.dataset.takipsil }).then(function () {
+        bildir('Takip silindi.', 'basari');
+        detayAc(kayit.id);
+        gorunumuYenile();
+      }).catch(hataGoster);
+    });
+  });
+}
+
+/** VAS seyrini gösteren basit SVG çizgi grafiği. */
+function vasGrafigi(kayit, takipler) {
+  var genislik = 620, yukseklik = 190, solBosluk = 34, altBosluk = 26, ustBosluk = 12, sagBosluk = 12;
+  var cizimGenislik = genislik - solBosluk - sagBosluk;
+  var cizimYukseklik = yukseklik - ustBosluk - altBosluk;
+
+  var noktalar = takipler.map(function (t) {
+    return {
+      saat: saatFarkiIstemci(kayit.uygulamaZamani, t.olcumZamani),
+      istirahat: t.vasIstirahat === '' ? null : Number(t.vasIstirahat),
+      hareket: t.vasHareket === '' ? null : Number(t.vasHareket),
+      zaman: t.olcumZamani
+    };
+  }).filter(function (n) { return n.saat !== null; });
+
+  if (!noktalar.length) return '';
+
+  var enBuyukSaat = Math.max.apply(null, noktalar.map(function (n) { return n.saat; }).concat([1]));
+
+  function xKonum(saat) { return solBosluk + (saat / enBuyukSaat) * cizimGenislik; }
+  function yKonum(vas) { return ustBosluk + (1 - vas / 10) * cizimYukseklik; }
+
+  var svg = '<svg viewBox="0 0 ' + genislik + ' ' + yukseklik + '" width="100%" height="190" role="img">';
+
+  // Not: SVG öznitelikleri var() değerini çözmez; renkler style ile verilir.
+
+  // Yatay kılavuz çizgileri ve VAS ekseni
+  [0, 2, 4, 6, 8, 10].forEach(function (deger) {
+    var y = yKonum(deger);
+    svg += '<line x1="' + solBosluk + '" y1="' + y + '" x2="' + (genislik - sagBosluk) + '" y2="' + y +
+      '" style="stroke:var(--cizgi);stroke-width:1"/>' +
+      '<text x="' + (solBosluk - 8) + '" y="' + (y + 4) + '" text-anchor="end" ' +
+      'style="font-size:10px;fill:var(--soluk)">' + deger + '</text>';
+  });
+
+  // Ağrı eşiği
+  var esik = Number(durum.ayarlar.vasUyariEsigi || 4);
+  svg += '<line x1="' + solBosluk + '" y1="' + yKonum(esik) + '" x2="' + (genislik - sagBosluk) +
+    '" y2="' + yKonum(esik) + '" style="stroke:var(--uyari);stroke-width:1;stroke-dasharray:4 4"/>';
+
+  function seriCiz(alan, renk) {
+    var gecerli = noktalar.filter(function (n) { return n[alan] !== null && !isNaN(n[alan]); });
+    if (!gecerli.length) return '';
+    var yol = gecerli.map(function (n, i) {
+      return (i === 0 ? 'M' : 'L') + xKonum(n.saat).toFixed(1) + ' ' + yKonum(n[alan]).toFixed(1);
+    }).join(' ');
+    var parca = '<path d="' + yol + '" style="fill:none;stroke:' + renk +
+      ';stroke-width:2;stroke-linejoin:round"/>';
+    gecerli.forEach(function (n) {
+      parca += '<circle cx="' + xKonum(n.saat).toFixed(1) + '" cy="' + yKonum(n[alan]).toFixed(1) +
+        '" r="3.2" style="fill:' + renk + '"><title>' + esc(zamanBicimle(n.zaman)) + ' — ' + n[alan] + '</title></circle>';
+    });
+    return parca;
+  }
+
+  svg += seriCiz('istirahat', 'var(--ana)');
+  svg += seriCiz('hareket', 'var(--tehlike)');
+
+  // Zaman ekseni etiketleri
+  [0, 0.5, 1].forEach(function (oran) {
+    var saat = enBuyukSaat * oran;
+    svg += '<text x="' + xKonum(saat).toFixed(1) + '" y="' + (yukseklik - 8) +
+      '" text-anchor="middle" style="font-size:10px;fill:var(--soluk)">' + Math.round(saat) + ' sa</text>';
+  });
+
+  svg += '</svg>';
+
+  return '<div class="vas-grafik">' +
+    '<div class="vas-aciklama">' +
+      '<span><i style="background:var(--ana)"></i>İstirahat VAS</span>' +
+      '<span><i style="background:var(--tehlike)"></i>Hareketle VAS</span>' +
+      '<span><i style="background:var(--uyari)"></i>Uyarı eşiği</span>' +
+    '</div>' + svg + '</div>';
+}
+
+function saatFarkiIstemci(baslangic, bitis) {
+  if (!baslangic || !bitis) return null;
+  var a = new Date(baslangic.replace(' ', 'T'));
+  var b = new Date(bitis.replace(' ', 'T'));
+  if (isNaN(a) || isNaN(b)) return null;
+  return Math.max((b - a) / 3600000, 0);
+}
+
+/* ------------------------- takip / VAS formu ------------------------- */
+
+function takipFormuAc(kayit) {
+  var html = '<form id="takipFormu"><div class="izgara">' +
+    '<div class="alan"><label for="t_olcumZamani">Ölçüm zamanı</label>' +
+      '<input id="t_olcumZamani" type="datetime-local" value="' + esc(simdiYerel()) + '"></div>' +
+    '<div class="alan"><label for="t_vasIstirahat">VAS — istirahat (0-10)</label>' +
+      '<input id="t_vasIstirahat" type="number" min="0" max="10" step="1" inputmode="numeric"></div>' +
+    '<div class="alan"><label for="t_vasHareket">VAS — hareketle (0-10)</label>' +
+      '<input id="t_vasHareket" type="number" min="0" max="10" step="1" inputmode="numeric"></div>' +
+    '<div class="alan"><label for="t_bromage">Motor blok (Bromage)</label><select id="t_bromage"></select></div>' +
+    '<div class="alan"><label for="t_duyusalSeviye">Duyusal seviye</label>' +
+      '<input id="t_duyusalSeviye" placeholder="örn. T6"></div>' +
+    '<div class="alan"><label for="t_kateterYeri">Kateter giriş yeri</label><select id="t_kateterYeri"></select></div>' +
+    '<div class="alan genis"><label for="t_yanEtki">Yan etki</label><select id="t_yanEtki"></select></div>' +
+    '<div class="alan genis"><label for="t_kurtarmaAnaljezi">Kurtarma analjezisi</label>' +
+      '<input id="t_kurtarmaAnaljezi" placeholder="örn. 1 g parasetamol IV"></div>' +
+    '<div class="alan genis"><label for="t_not">Not</label><textarea id="t_not" rows="2"></textarea></div>' +
+  '</div>' +
+  '<div class="form-alt"><button type="button" class="dugme sade" id="takipVazgec">Vazgeç</button>' +
+    '<button type="submit" class="dugme birincil">Takibi kaydet</button></div></form>';
+
+  katmaniAc('Takip ekle — ' + (kayit.protokolNo || kayit.islemAdi), html);
+
+  secenekleriDoldur('t_bromage', durum.listeler.bromage, '—');
+  secenekleriDoldur('t_kateterYeri', durum.listeler.kateterYeri, '—');
+  secenekleriDoldur('t_yanEtki', durum.listeler.yanEtkiler, '—');
+
+  el('takipVazgec').addEventListener('click', function () { detayAc(kayit.id); });
+  el('takipFormu').addEventListener('submit', function (olay) {
+    olay.preventDefault();
+    cagir('takipEkle', {
+      kayitId: kayit.id,
+      olcumZamani: el('t_olcumZamani').value,
+      vasIstirahat: el('t_vasIstirahat').value,
+      vasHareket: el('t_vasHareket').value,
+      bromage: el('t_bromage').value,
+      duyusalSeviye: el('t_duyusalSeviye').value,
+      kateterYeri: el('t_kateterYeri').value,
+      yanEtki: el('t_yanEtki').value,
+      kurtarmaAnaljezi: el('t_kurtarmaAnaljezi').value,
+      not: el('t_not').value
+    }).then(function () {
+      bildir('Takip kaydedildi.', 'basari');
+      detayAc(kayit.id);
+      if (durum.gorunum === 'panel') panelYukle();
+    }).catch(hataGoster);
+  });
+  setTimeout(function () { el('t_vasIstirahat').focus(); }, 100);
+}
+
+/* ------------------------- kateter çekme ------------------------- */
+
+function kateterCekFormuAc(kayit) {
+  var html = '<div class="bilgi-kutu">Kateter ' + esc(sureBicimle(kayit.sureSaat)) +
+    ' süredir takılı (' + esc(zamanBicimle(kayit.uygulamaZamani)) + ').</div>' +
+    '<form id="cekForm"><div class="izgara">' +
+    '<div class="alan"><label for="c_zaman">Çekilme zamanı</label>' +
+      '<input id="c_zaman" type="datetime-local" value="' + esc(simdiYerel()) + '" required></div>' +
+    '<div class="alan"><label for="c_ceken">Çeken kişi</label>' +
+      '<input id="c_ceken" value="' + esc(durum.kullanici.adSoyad || '') + '"></div>' +
+    '<div class="alan"><label for="c_ucTam">Kateter ucu tam mı?</label>' +
+      '<select id="c_ucTam"><option value="Evet">Evet, tam çıktı</option>' +
+      '<option value="Hayır">Hayır / şüpheli</option></select></div>' +
+    '<div class="alan"><label for="c_komplikasyon">Komplikasyon</label><select id="c_komplikasyon"></select></div>' +
+    '<div class="alan genis"><label for="c_not">Çekilme notu</label><textarea id="c_not" rows="2"></textarea></div>' +
+  '</div>' +
+  '<div class="form-alt"><button type="button" class="dugme sade" id="cekVazgec">Vazgeç</button>' +
+    '<button type="submit" class="dugme birincil">Çekildi olarak işaretle</button></div></form>';
+
+  katmaniAc('Kateteri çek', html);
+  secenekleriDoldur('c_komplikasyon', durum.listeler.komplikasyonlar);
+
+  el('cekVazgec').addEventListener('click', function () { detayAc(kayit.id); });
+  el('cekForm').addEventListener('submit', function (olay) {
+    olay.preventDefault();
+    cagir('kateterCek', {
+      id: kayit.id,
+      cekilmeZamani: el('c_zaman').value,
+      ceken: el('c_ceken').value,
+      ucTam: el('c_ucTam').value,
+      komplikasyon: el('c_komplikasyon').value,
+      cekilmeNotu: el('c_not').value
+    }).then(function () {
+      bildir('Kateter çekildi olarak kaydedildi.', 'basari');
+      katmaniKapat();
+      gorunumuYenile();
+    }).catch(hataGoster);
+  });
+}
+
+function kateterGeriAl(kayit) {
+  if (!window.confirm('Bu kateterin çekilme kaydı silinip tekrar "takılı" duruma getirilecek. Onaylıyor musunuz?')) return;
+  cagir('kateterGeriAl', { id: kayit.id }).then(function () {
+    bildir('Kateter tekrar takılı olarak işaretlendi.', 'basari');
+    detayAc(kayit.id);
+    gorunumuYenile();
+  }).catch(hataGoster);
+}
+
+function kayitSil(kayit) {
+  if (!window.confirm('Bu kayıt silinsin mi? Kayıt listelerden kalkar; e-tabloda saklanmaya devam eder.')) return;
+  cagir('kayitSil', { id: kayit.id }).then(function () {
+    bildir('Kayıt silindi.', 'basari');
+    katmaniKapat();
+    gorunumuYenile();
+  }).catch(hataGoster);
+}
+
+/* ------------------------- rapor ------------------------- */
+
+function raporYukle() {
+  cagir('rapor', {
+    baslangic: el('raporBaslangic').value,
+    bitis: el('raporBitis').value
+  }).then(raporCiz).catch(hataGoster);
+}
+
+function cubukListesi(baslik, veriler) {
+  if (!veriler || !veriler.length) return '';
+  var enBuyuk = Math.max.apply(null, veriler.map(function (v) { return v.sayi; }).concat([1]));
+  return '<div class="form-kart"><h2>' + esc(baslik) + '</h2><div class="cubuk-liste">' +
+    veriler.map(function (v) {
+      return '<div class="cubuk-satir">' +
+        '<div class="cubuk-ad" title="' + esc(v.etiket) + '">' + esc(v.etiket) + '</div>' +
+        '<div class="cubuk-yol"><div class="cubuk-dolu" style="width:' +
+          Math.round((v.sayi / enBuyuk) * 100) + '%"></div></div>' +
+        '<div class="cubuk-sayi">' + esc(v.sayi) + '</div></div>';
+    }).join('') + '</div></div>';
+}
+
+function raporCiz(rapor) {
+  var o = rapor.ozet;
+  var sayiVeya = function (deger, ek) {
+    return (deger === null || deger === undefined || deger === '') ? '—' : deger + (ek || '');
+  };
+
+  var kartlar = [
+    { etiket: 'Toplam işlem', sayi: o.toplamIslem },
+    { etiket: 'Kateter', sayi: o.kateterSayisi },
+    { etiket: 'Halen takılı', sayi: o.halenAktif },
+    { etiket: 'Ort. kateter süresi', sayi: sayiVeya(o.ortalamaKateterGun, ' gün') },
+    { etiket: 'Komplikasyon', sayi: sayiVeya(o.komplikasyonOrani, '%') },
+    { etiket: 'Takip ölçümü', sayi: o.toplamTakip },
+    { etiket: 'Ort. VAS (istirahat)', sayi: sayiVeya(o.ortalamaVasIstirahat) },
+    { etiket: 'Ort. VAS (hareket)', sayi: sayiVeya(o.ortalamaVasHareket) }
+  ];
+
+  var html = '<div class="kart-izgara">' + kartlar.map(function (k) {
+    return '<div class="ozet-kart"><div class="sayi">' + esc(k.sayi) + '</div>' +
+      '<div class="etiket">' + esc(k.etiket) + '</div></div>';
+  }).join('') + '</div>';
+
+  html += '<div class="form-kart"><h2>Zaman dilimine göre ortalama VAS</h2>' +
+    '<div class="tablo-sar"><table class="tablo"><thead><tr><th>Dilim</th><th>Ölçüm</th>' +
+    '<th>İstirahat</th><th>Hareket</th></tr></thead><tbody>' +
+    rapor.vasDilimleri.map(function (d) {
+      return '<tr><td>' + esc(d.etiket) + '</td><td>' + esc(d.sayi) + '</td>' +
+        '<td>' + (d.istirahat === null ? '—' : vasRozet(d.istirahat)) + '</td>' +
+        '<td>' + (d.hareket === null ? '—' : vasRozet(d.hareket)) + '</td></tr>';
+    }).join('') + '</tbody></table></div></div>';
+
+  html += cubukListesi('İşlem tipi dağılımı', rapor.tipDagilimi);
+  html += cubukListesi('En sık yapılan bloklar', rapor.islemDagilimi);
+  html += cubukListesi('Uygulayan hekimler', rapor.uygulayanDagilimi);
+  html += cubukListesi('Servisler', rapor.servisDagilimi);
+  html += cubukListesi('Komplikasyonlar', rapor.komplikasyonDagilimi);
+  html += cubukListesi('Takipte bildirilen yan etkiler', rapor.yanEtkiDagilimi);
+
+  el('raporIcerik').innerHTML = html;
+}
+
+/* ------------------------- CSV ------------------------- */
+
+function csvIndir() {
+  cagir('disaAktar', filtreleriTopla()).then(function (veri) {
+    var satirlar = [veri.kolonlar].concat(veri.satirlar);
+    var csv = satirlar.map(function (satir) {
+      return satir.map(function (hucre) {
+        return '"' + String(hucre).replace(/"/g, '""') + '"';
+      }).join(';');
+    }).join('\r\n');
+
+    try {
+      var bag = document.createElement('a');
+      // Baştaki BOM, Excel'in Türkçe karakterleri doğru okuması için gerekli.
+      bag.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent('﻿' + csv);
+      bag.download = 'epiblok-' + new Date().toISOString().slice(0, 10) + '.csv';
+      document.body.appendChild(bag);
+      bag.click();
+      document.body.removeChild(bag);
+      bildir(veri.satirlar.length + ' kayıt dışa aktarıldı.', 'basari');
+    } catch (hata) {
+      // Bazı tarayıcılar gömülü çerçeveden indirmeyi engeller; metni gösterelim.
+      csvKatmaniAc(csv);
+    }
+  }).catch(hataGoster);
+}
+
+/** İndirme engellendiğinde CSV içeriğini kopyalanabilir biçimde gösterir. */
+function csvKatmaniAc(csv) {
+  katmaniAc('CSV verisi',
+    '<div class="bilgi-kutu">Tarayıcınız bu pencereden dosya indirmeyi engelledi. ' +
+    'Aşağıdaki metni kopyalayıp bir e-tabloya yapıştırabilirsiniz.</div>' +
+    '<textarea id="csvMetin" rows="12" readonly></textarea>' +
+    '<div class="form-alt"><button class="dugme birincil" id="csvKopyala">Panoya kopyala</button></div>');
+  el('csvMetin').value = csv;
+  el('csvKopyala').addEventListener('click', function () {
+    el('csvMetin').select();
+    try {
+      document.execCommand('copy');
+      bildir('Kopyalandı.', 'basari');
+    } catch (hata) {
+      bildir('Kopyalanamadı, metni elle seçin.', 'hata');
+    }
+  });
+}
+
+/* ------------------------- ayarlar ve kullanıcılar ------------------------- */
+
+function ayarGorunumunuYukle() {
+  el('a_klinikAdi').value = durum.ayarlar.klinikAdi || '';
+  el('a_kateterUyariGun').value = durum.ayarlar.kateterUyariGun || 4;
+  el('a_vasUyariEsigi').value = durum.ayarlar.vasUyariEsigi || 4;
+  el('a_hastaAdiZorunlu').value = durum.ayarlar.hastaAdiZorunlu || 'hayir';
+  kullanicilariYukle();
+}
+
+function ayarlariKaydet() {
+  cagir('ayarKaydet', {
+    klinikAdi: el('a_klinikAdi').value,
+    kateterUyariGun: el('a_kateterUyariGun').value,
+    vasUyariEsigi: el('a_vasUyariEsigi').value,
+    hastaAdiZorunlu: el('a_hastaAdiZorunlu').value
+  }).then(function (sonuc) {
+    durum.ayarlar = sonuc.ayarlar;
+    el('klinikBasligi').textContent = durum.ayarlar.klinikAdi || '';
+    bildir('Ayarlar kaydedildi.', 'basari');
+  }).catch(hataGoster);
+}
+
+function kullanicilariYukle() {
+  cagir('kullaniciListele').then(function (kullanicilar) {
+    el('kullaniciListesi').innerHTML = kullanicilar.map(function (k) {
+      return '<div class="oge" style="cursor:default">' +
+        '<div class="oge-govde"><div class="oge-baslik">' + esc(k.adSoyad) +
+          '<span class="etiket-rozet' + (k.rol === 'admin' ? ' ana' : '') + '">' + esc(k.rol) + '</span>' +
+          (k.aktif ? '' : '<span class="etiket-rozet tehlike">pasif</span>') + '</div>' +
+        '<div class="oge-satir">' + esc(k.kullaniciAdi) +
+          ' · son giriş: ' + esc(zamanBicimle(k.sonGiris)) + '</div></div>' +
+        '<div class="oge-sag">' +
+          '<button class="dugme sade minik" data-sifre="' + esc(k.kullaniciAdi) + '">Şifre sıfırla</button> ' +
+          '<button class="dugme sade minik" data-durum="' + esc(k.kullaniciAdi) + '" data-aktif="' + (k.aktif ? '1' : '0') + '">' +
+            (k.aktif ? 'Pasifleştir' : 'Aktifleştir') + '</button>' +
+        '</div></div>';
+    }).join('');
+
+    el('kullaniciListesi').querySelectorAll('[data-sifre]').forEach(function (dugme) {
+      dugme.addEventListener('click', function () {
+        if (!window.confirm(dugme.dataset.sifre + ' kullanıcısının şifresi sıfırlansın mı?')) return;
+        cagir('kullaniciSifreSifirla', { kullaniciAdi: dugme.dataset.sifre }).then(function (sonuc) {
+          katmaniAc('Şifre sıfırlandı',
+            '<div class="bilgi-kutu">Kullanıcı: <b>' + esc(dugme.dataset.sifre) + '</b><br>' +
+            'Geçici şifre: <b style="font-size:1.1rem">' + esc(sonuc.geciciSifre) + '</b><br><br>' +
+            'Bu şifreyi kullanıcıya iletin. İlk girişte değiştirmesi istenecek.</div>');
+        }).catch(hataGoster);
+      });
+    });
+
+    el('kullaniciListesi').querySelectorAll('[data-durum]').forEach(function (dugme) {
+      dugme.addEventListener('click', function () {
+        cagir('kullaniciDurumDegistir', {
+          kullaniciAdi: dugme.dataset.durum,
+          aktif: dugme.dataset.aktif !== '1'
+        }).then(function () {
+          bildir('Kullanıcı durumu güncellendi.', 'basari');
+          kullanicilariYukle();
+        }).catch(hataGoster);
+      });
+    });
+  }).catch(hataGoster);
+}
+
+function kullaniciEkleKatmani() {
+  katmaniAc('Kullanıcı ekle',
+    '<form id="kullaniciFormu"><div class="izgara">' +
+    '<div class="alan"><label for="k_kullaniciAdi">Kullanıcı adı</label>' +
+      '<input id="k_kullaniciAdi" placeholder="ornek.hekim" autocapitalize="none" required></div>' +
+    '<div class="alan"><label for="k_adSoyad">Ad Soyad</label>' +
+      '<input id="k_adSoyad" placeholder="Dr. Ad Soyad" required></div>' +
+    '<div class="alan"><label for="k_rol">Rol</label>' +
+      '<select id="k_rol"><option value="doktor">Doktor</option><option value="admin">Yönetici</option></select></div>' +
+    '</div><div class="form-alt"><button type="submit" class="dugme birincil">Oluştur</button></div></form>');
+
+  el('kullaniciFormu').addEventListener('submit', function (olay) {
+    olay.preventDefault();
+    cagir('kullaniciEkle', {
+      kullaniciAdi: el('k_kullaniciAdi').value,
+      adSoyad: el('k_adSoyad').value,
+      rol: el('k_rol').value
+    }).then(function (sonuc) {
+      katmaniAc('Kullanıcı oluşturuldu',
+        '<div class="bilgi-kutu">Kullanıcı adı: <b>' + esc(sonuc.kullaniciAdi) + '</b><br>' +
+        'Geçici şifre: <b style="font-size:1.1rem">' + esc(sonuc.geciciSifre) + '</b><br><br>' +
+        'Bu şifreyi kullanıcıya iletin. İlk girişte değiştirmesi istenecek.</div>');
+      kullanicilariYukle();
+    }).catch(hataGoster);
+  });
+}
+
+function loglariYukle() {
+  cagir('logListele', { limit: 200 }).then(function (kayitlar) {
+    if (!kayitlar.length) {
+      el('logListesi').innerHTML = '<div class="bos-durum">Kayıt yok.</div>';
+      return;
+    }
+    el('logListesi').innerHTML = kayitlar.map(function (k) {
+      return '<div class="oge"><div class="oge-govde">' +
+        '<div class="oge-baslik">' + esc(k.islem) + '</div>' +
+        '<div class="oge-satir">' + esc(zamanBicimle(k.zaman)) + ' · ' + esc(k.kullanici) +
+        (k.detay ? ' · ' + esc(k.detay) : '') + '</div></div></div>';
+    }).join('');
+  }).catch(hataGoster);
+}
+
+/* ------------------------- şifre değiştirme ------------------------- */
+
+function sifreDegistirKatmani(zorunlu) {
+  katmaniAc('Şifre değiştir',
+    (zorunlu ? '<div class="bilgi-kutu">İlk girişinizde şifrenizi değiştirmeniz gerekiyor.</div>' : '') +
+    '<form id="sifreFormu"><div class="izgara">' +
+    '<div class="alan genis"><label for="s_eski">Mevcut şifre</label>' +
+      '<input id="s_eski" type="password" autocomplete="current-password" required></div>' +
+    '<div class="alan genis"><label for="s_yeni">Yeni şifre (en az 8 karakter, harf ve rakam)</label>' +
+      '<input id="s_yeni" type="password" autocomplete="new-password" required></div>' +
+    '<div class="alan genis"><label for="s_yeni2">Yeni şifre (tekrar)</label>' +
+      '<input id="s_yeni2" type="password" autocomplete="new-password" required></div>' +
+    '</div><div class="form-alt"><button type="submit" class="dugme birincil">Şifreyi değiştir</button></div></form>');
+
+  el('sifreFormu').addEventListener('submit', function (olay) {
+    olay.preventDefault();
+    if (el('s_yeni').value !== el('s_yeni2').value) {
+      bildir('Yeni şifreler birbiriyle uyuşmuyor.', 'hata');
+      return;
+    }
+    cagir('sifreDegistir', {
+      eskiSifre: el('s_eski').value,
+      yeniSifre: el('s_yeni').value
+    }).then(function () {
+      bildir('Şifreniz değiştirildi.', 'basari');
+      katmaniKapat();
+    }).catch(hataGoster);
+  });
+}
+</script>

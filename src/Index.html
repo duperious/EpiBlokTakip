@@ -1,0 +1,313 @@
+<!-- EpiBlokTakip - ana arayüz -->
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('Stil'); ?>
+
+<!-- ================= GİRİŞ EKRANI ================= -->
+<div id="girisEkrani" class="giris-ekrani">
+  <form id="girisFormu" class="giris-kutu" autocomplete="on">
+    <div class="giris-logo">
+      <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
+        <path d="M12 2.5c-3 0-5 2-5 4.6 0 2 1.2 3.4 2.4 4.7.9 1 1.6 1.9 1.6 3.2v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <circle cx="12" cy="19.5" r="2" fill="currentColor"/>
+        <path d="M14.5 4.5h5M17 2v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <h1>EpiBlokTakip</h1>
+    <p class="giris-alt"><?= klinikAdi ?></p>
+
+    <label for="girisKullanici">Kullanıcı adı</label>
+    <input id="girisKullanici" name="username" type="text" autocomplete="username"
+           autocapitalize="none" spellcheck="false" required>
+
+    <label for="girisSifre">Şifre</label>
+    <input id="girisSifre" name="password" type="password" autocomplete="current-password" required>
+
+    <div id="girisHata" class="uyari-kutu gizli"></div>
+
+    <button type="submit" id="girisDugmesi" class="dugme birincil tam">Giriş yap</button>
+    <p class="giris-not">
+      Bu sistem yalnızca yetkili klinik personeli içindir. Hasta verilerini
+      kurumunuzun gizlilik kurallarına uygun şekilde giriniz.
+    </p>
+  </form>
+</div>
+
+<!-- ================= UYGULAMA ================= -->
+<div id="uygulama" class="gizli">
+  <header class="ust-cubuk">
+    <div class="ust-sol">
+      <span class="marka">EpiBlokTakip</span>
+      <span class="klinik" id="klinikBasligi"><?= klinikAdi ?></span>
+    </div>
+    <div class="ust-sag">
+      <button class="dugme sade minik" id="yenileDugmesi" title="Verileri yenile">↻</button>
+      <div class="kullanici-menu">
+        <button class="dugme sade minik" id="kullaniciDugmesi"><span id="kullaniciAdiEtiket">—</span> ▾</button>
+        <div class="acilir gizli" id="kullaniciAcilir">
+          <button class="acilir-oge" data-eylem="sifreDegistir">Şifre değiştir</button>
+          <button class="acilir-oge" data-eylem="ayarlar">Ayarlar</button>
+          <button class="acilir-oge" data-eylem="cikis">Çıkış yap</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="sekmeler" id="sekmeler">
+    <button class="sekme etkin" data-gorunum="panel">Panel</button>
+    <button class="sekme" data-gorunum="yeni">Yeni kayıt</button>
+    <button class="sekme" data-gorunum="kayitlar">Kayıtlar</button>
+    <button class="sekme" data-gorunum="rapor">Rapor</button>
+    <button class="sekme yonetici gizli" data-gorunum="ayar">Ayarlar</button>
+  </nav>
+
+  <main id="icerik">
+
+    <!-- ---------- PANEL ---------- -->
+    <section class="gorunum" id="gorunum-panel">
+      <div class="kart-izgara" id="ozetKartlari"></div>
+
+      <div class="bolum">
+        <div class="bolum-baslik">
+          <h2>Takılı kateterler</h2>
+          <span class="rozet" id="aktifSayaci">0</span>
+        </div>
+        <div id="aktifKateterListesi" class="liste"></div>
+      </div>
+
+      <div class="bolum">
+        <div class="bolum-baslik">
+          <h2>Bugün yapılan işlemler</h2>
+          <span class="rozet" id="bugunSayaci">0</span>
+        </div>
+        <div id="bugunListesi" class="liste"></div>
+      </div>
+
+      <div class="bolum">
+        <div class="bolum-baslik"><h2>Son 7 gün</h2></div>
+        <div id="haftalikGrafik" class="haftalik"></div>
+      </div>
+    </section>
+
+    <!-- ---------- YENİ KAYIT ---------- -->
+    <section class="gorunum gizli" id="gorunum-yeni">
+      <form id="kayitFormu" class="form-kart">
+        <input type="hidden" id="kayitId">
+        <h2 id="kayitFormBasligi">Yeni işlem kaydı</h2>
+
+        <fieldset>
+          <legend>İşlem</legend>
+          <div class="izgara">
+            <div class="alan">
+              <label for="f_islemTipi">İşlem tipi *</label>
+              <select id="f_islemTipi" required></select>
+            </div>
+            <div class="alan">
+              <label for="f_islemAdi">İşlem adı *</label>
+              <input id="f_islemAdi" list="liste_islemAdi" required autocomplete="off">
+              <datalist id="liste_islemAdi"></datalist>
+            </div>
+            <div class="alan">
+              <label for="f_taraf">Taraf</label>
+              <select id="f_taraf"></select>
+            </div>
+            <div class="alan" id="alan_seviye">
+              <label for="f_seviye">Seviye / giriş aralığı</label>
+              <input id="f_seviye" placeholder="örn. T8-9, L3-4" autocomplete="off">
+            </div>
+            <div class="alan">
+              <label for="f_kilavuz">Kılavuzluk yöntemi</label>
+              <select id="f_kilavuz"></select>
+            </div>
+            <div class="alan kateter-alani">
+              <label for="f_kateterDerinlik">Kateter derinliği (ciltte, cm)</label>
+              <input id="f_kateterDerinlik" placeholder="örn. 10 cm / 5 cm içeride" autocomplete="off">
+            </div>
+            <div class="alan kateter-alani">
+              <label for="f_planlananGun">Planlanan kalış süresi (gün)</label>
+              <input id="f_planlananGun" type="number" min="0" max="60" step="1" placeholder="örn. 3">
+            </div>
+            <div class="alan">
+              <label for="f_uygulamaZamani">Uygulama tarihi ve saati *</label>
+              <input id="f_uygulamaZamani" type="datetime-local" required>
+            </div>
+            <div class="alan">
+              <label for="f_uygulayan">Uygulayan hekim</label>
+              <input id="f_uygulayan" list="liste_uygulayan" autocomplete="off">
+              <datalist id="liste_uygulayan"></datalist>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>İlaç</legend>
+          <div class="izgara">
+            <div class="alan">
+              <label for="f_ilac">Lokal anestezik / adjuvan</label>
+              <input id="f_ilac" list="liste_ilac" autocomplete="off">
+              <datalist id="liste_ilac"></datalist>
+            </div>
+            <div class="alan">
+              <label for="f_dozVolum">Doz / volüm</label>
+              <input id="f_dozVolum" placeholder="örn. 20 mL" autocomplete="off">
+            </div>
+            <div class="alan genis">
+              <label for="f_infuzyon">İnfüzyon protokolü</label>
+              <input id="f_infuzyon" placeholder="örn. %0.125 levobupivakain 6 mL/sa + PCEA 4 mL / 20 dk" autocomplete="off">
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Hasta</legend>
+          <div class="izgara">
+            <div class="alan">
+              <label for="f_protokolNo">Protokol / dosya no *</label>
+              <input id="f_protokolNo" autocomplete="off">
+            </div>
+            <div class="alan">
+              <label for="f_hastaAdi">Hasta adı <span class="ipucu">(isteğe bağlı — KVKK)</span></label>
+              <input id="f_hastaAdi" autocomplete="off">
+            </div>
+            <div class="alan dar">
+              <label for="f_yas">Yaş</label>
+              <input id="f_yas" type="number" min="0" max="120">
+            </div>
+            <div class="alan dar">
+              <label for="f_cinsiyet">Cinsiyet</label>
+              <select id="f_cinsiyet">
+                <option value="">—</option>
+                <option>K</option>
+                <option>E</option>
+              </select>
+            </div>
+            <div class="alan">
+              <label for="f_servis">Servis / yoğun bakım</label>
+              <input id="f_servis" autocomplete="off">
+            </div>
+            <div class="alan dar">
+              <label for="f_oda">Oda / yatak</label>
+              <input id="f_oda" autocomplete="off">
+            </div>
+            <div class="alan genis">
+              <label for="f_tani">Tanı / ameliyat</label>
+              <input id="f_tani" autocomplete="off">
+            </div>
+            <div class="alan genis">
+              <label for="f_notlar">Notlar</label>
+              <textarea id="f_notlar" rows="2"></textarea>
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="form-alt">
+          <button type="button" class="dugme sade" id="formTemizle">Temizle</button>
+          <button type="submit" class="dugme birincil" id="kayitKaydetDugmesi">Kaydet</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ---------- KAYITLAR ---------- -->
+    <section class="gorunum gizli" id="gorunum-kayitlar">
+      <div class="filtre-kart">
+        <input id="filtreArama" type="search" placeholder="Protokol no, hasta, blok, servis ara…">
+        <select id="filtreDurum">
+          <option value="">Tümü</option>
+          <option value="aktif">Takılı kateterler</option>
+          <option value="cekildi">Çekilmiş kateterler</option>
+          <option value="tekdoz">Tek doz bloklar</option>
+          <option value="uyari">Uyarı verenler</option>
+        </select>
+        <select id="filtreTip"><option value="">Tüm işlem tipleri</option></select>
+        <input id="filtreBaslangic" type="date" title="Başlangıç tarihi">
+        <input id="filtreBitis" type="date" title="Bitiş tarihi">
+        <button class="dugme sade" id="filtreSifirla">Sıfırla</button>
+        <button class="dugme sade" id="csvIndir">CSV indir</button>
+      </div>
+      <div class="liste-bilgi" id="listeBilgi"></div>
+      <div id="kayitListesi" class="liste"></div>
+    </section>
+
+    <!-- ---------- RAPOR ---------- -->
+    <section class="gorunum gizli" id="gorunum-rapor">
+      <div class="filtre-kart">
+        <label class="satir-etiket">Tarih aralığı</label>
+        <input id="raporBaslangic" type="date">
+        <input id="raporBitis" type="date">
+        <button class="dugme birincil" id="raporGetir">Raporu getir</button>
+        <button class="dugme sade" data-hizli="30">Son 30 gün</button>
+        <button class="dugme sade" data-hizli="90">Son 3 ay</button>
+        <button class="dugme sade" data-hizli="365">Son 1 yıl</button>
+      </div>
+      <div id="raporIcerik"></div>
+    </section>
+
+    <!-- ---------- AYARLAR ---------- -->
+    <section class="gorunum gizli" id="gorunum-ayar">
+      <div class="form-kart">
+        <h2>Klinik ayarları</h2>
+        <div class="izgara">
+          <div class="alan genis">
+            <label for="a_klinikAdi">Klinik adı</label>
+            <input id="a_klinikAdi">
+          </div>
+          <div class="alan">
+            <label for="a_kateterUyariGun">Kateter süre uyarısı (gün)</label>
+            <input id="a_kateterUyariGun" type="number" min="1" max="30">
+          </div>
+          <div class="alan">
+            <label for="a_vasUyariEsigi">VAS uyarı eşiği</label>
+            <input id="a_vasUyariEsigi" type="number" min="1" max="10">
+          </div>
+          <div class="alan">
+            <label for="a_hastaAdiZorunlu">Hasta adı zorunlu mu?</label>
+            <select id="a_hastaAdiZorunlu">
+              <option value="hayir">Hayır (önerilen)</option>
+              <option value="evet">Evet</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-alt">
+          <button class="dugme birincil" id="ayarKaydet">Ayarları kaydet</button>
+        </div>
+      </div>
+
+      <div class="form-kart">
+        <div class="bolum-baslik">
+          <h2>Kullanıcılar</h2>
+          <button class="dugme birincil minik" id="kullaniciEkleAc">+ Kullanıcı ekle</button>
+        </div>
+        <div id="kullaniciListesi" class="liste"></div>
+      </div>
+
+      <div class="form-kart">
+        <div class="bolum-baslik">
+          <h2>İşlem kayıtları (denetim)</h2>
+          <button class="dugme sade minik" id="logGetir">Getir</button>
+        </div>
+        <div id="logListesi" class="liste kucuk"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="alt-bilgi">
+    EpiBlokTakip v<?= surum ?> · Veriler yalnızca kliniğinizin Google hesabındaki
+    e-tabloda saklanır.
+  </footer>
+</div>
+
+<!-- ================= KATMANLAR (MODAL) ================= -->
+<div id="katman" class="katman gizli">
+  <div class="katman-kutu" role="dialog" aria-modal="true">
+    <div class="katman-ust">
+      <h2 id="katmanBaslik">—</h2>
+      <button class="dugme sade minik" id="katmanKapat" aria-label="Kapat">✕</button>
+    </div>
+    <div class="katman-icerik" id="katmanIcerik"></div>
+  </div>
+</div>
+
+<div id="bildirim" class="bildirim gizli"></div>
+<div id="yukleniyor" class="yukleniyor gizli"><div class="donen"></div></div>
+
+<?!= include('Uygulama'); ?>
