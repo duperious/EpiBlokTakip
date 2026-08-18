@@ -148,7 +148,12 @@ function tarihBicimle(tarih, bicim) {
 
 /* --------------------------- Ortam kurulumu --------------------------- */
 
-function ortamOlustur() {
+function ortamOlustur(secenekler) {
+  secenekler = secenekler || {};
+  const dizin = secenekler.dizin || 'src';
+  const dosyalar = secenekler.dosyalar ||
+    ['Sabitler.gs', 'Depo.gs', 'Kimlik.gs', 'Kurulum.gs', 'Api.gs', 'Kod.gs'];
+
   const tablo = new SahteTablo();
   const ozellikler = new Map();
   const onbellek = new Map();
@@ -201,6 +206,12 @@ function ortamOlustur() {
 
     Session: { getScriptTimeZone: () => 'Europe/Istanbul' },
 
+    ScriptApp: {
+      getService: () => ({
+        getUrl: () => 'https://script.google.com/macros/s/TAKLIT_DAGITIM_KIMLIGI/exec'
+      })
+    },
+
     HtmlService: {
       createTemplateFromFile: () => ({ evaluate: () => ({ setTitle: () => ({ addMetaTag: () => ({ setXFrameOptionsMode: () => ({}) }) }) }) }),
       createHtmlOutputFromFile: () => ({ getContent: () => '' }),
@@ -217,10 +228,10 @@ function ortamOlustur() {
   const ortam = vm.createContext(kaynak);
 
   // .gs dosyaları düz JavaScript'tir; hepsi tek küresel kapsamda değerlendirilir.
-  const kaynakDizin = path.join(__dirname, '..', 'src');
-  ['Sabitler.gs', 'Depo.gs', 'Kimlik.gs', 'Kurulum.gs', 'Api.gs', 'Kod.gs'].forEach((dosya) => {
+  const kaynakDizin = path.join(__dirname, '..', dizin);
+  dosyalar.forEach((dosya) => {
     const metin = fs.readFileSync(path.join(kaynakDizin, dosya), 'utf8');
-    vm.runInContext(metin, ortam, { filename: dosya });
+    vm.runInContext(metin, ortam, { filename: dizin + '/' + dosya });
   });
 
   return { ortam, tablo, ozellikler, onbellek };

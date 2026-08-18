@@ -1,0 +1,532 @@
+<script>
+/* =====================================================================
+ * Karekod (QR) üretici — bağımsız, dış servis gerektirmez
+ *
+ * Neden kendi kodumuz: hastane ağları CDN'leri engelleyebiliyor ve
+ * seminer bağlantısının üçüncü bir servise gitmesini istemiyoruz.
+ *
+ * Kapsam: bayt kipi (UTF-8), hata düzeltme seviyesi L ve M, sürüm 1-10.
+ * Bu, ~270 karaktere kadar bağlantılar için fazlasıyla yeterlidir.
+ *
+ * Doğrulama: test/karekodTesti.js dosyası, üretilen matrisi bağımsız bir
+ * referans uygulamayla (npm "qrcode") sekiz maske için de birebir
+ * karşılaştırır.
+ * ===================================================================== */
+
+var KAREKOD = (function () {
+  'use strict';
+
+  /* ---------------- Galois cismi GF(256) ---------------- */
+
+  var US = new Array(512);   // üs tablosu
+  var LOG = new Array(256);  // logaritma tablosu
+
+  (function () {
+    var deger = 1;
+    for (var i = 0; i < 255; i++) {
+      US[i] = deger;
+      LOG[deger] = i;
+      deger <<= 1;
+      if (deger & 0x100) deger ^= 0x11d;  // x^8 + x^4 + x^3 + x^2 + 1
+    }
+    for (var j = 255; j < 512; j++) US[j] = US[j - 255];
+  })();
+
+  function carp(a, b) {
+    if (a === 0 || b === 0) return 0;
+    return US[LOG[a] + LOG[b]];
+  }
+
+  /* ---------------- Sürüm tabloları ---------------- */
+
+  // Sürüm başına toplam kod sözcüğü sayısı (sürüm 1-10).
+  var TOPLAM_KOD = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
+
+  // [blok başına HD kod sözcüğü, grup1 blok, grup1 veri, grup2 blok, grup2 veri]
+  var BLOK = {
+    L: [null,
+      [7, 1, 19, 0, 0], [10, 1, 34, 0, 0], [15, 1, 55, 0, 0], [20, 1, 80, 0, 0],
+      [26, 1, 108, 0, 0], [18, 2, 68, 0, 0], [20, 2, 78, 0, 0], [24, 2, 97, 0, 0],
+      [30, 2, 116, 0, 0], [18, 2, 68, 2, 69]],
+    M: [null,
+      [10, 1, 16, 0, 0], [16, 1, 28, 0, 0], [26, 1, 44, 0, 0], [18, 2, 32, 0, 0],
+      [24, 2, 43, 0, 0], [16, 4, 27, 0, 0], [18, 4, 31, 0, 0], [22, 2, 38, 2, 39],
+      [22, 3, 36, 2, 37], [26, 4, 43, 1, 44]]
+  };
+
+  // Hizalama deseni merkez koordinatları (sürüm 1-10).
+  var HIZALAMA = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34],
+    [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+
+  // Veri bitlerinden sonra eklenen artık bit sayısı.
+  var ARTIK_BIT = [0, 0, 7, 7, 7, 7, 7, 0, 0, 0, 0];
+
+  // Biçim bilgisindeki hata düzeltme seviyesi bitleri.
+  var SEVIYE_BIT = { L: 1, M: 0, Q: 3, H: 2 };
+
+  /* ---------------- Yardımcılar ---------------- */
+
+  function metniBaytaCevir(metin) {
+    var baytlar = [];
+    for (var i = 0; i < metin.length; i++) {
+      var kod = metin.charCodeAt(i);
+      if (kod < 0x80) {
+        baytlar.push(kod);
+      } else if (kod < 0x800) {
+        baytlar.push(0xc0 | (kod >> 6), 0x80 | (kod & 0x3f));
+      } else if (kod < 0xd800 || kod >= 0xe000) {
+        baytlar.push(0xe0 | (kod >> 12), 0x80 | ((kod >> 6) & 0x3f), 0x80 | (kod & 0x3f));
+      } else {
+        // Vekil çift (surrogate pair)
+        i++;
+        var tam = 0x10000 + (((kod & 0x3ff) << 10) | (metin.charCodeAt(i) & 0x3ff));
+        baytlar.push(0xf0 | (tam >> 18), 0x80 | ((tam >> 12) & 0x3f),
+          0x80 | ((tam >> 6) & 0x3f), 0x80 | (tam & 0x3f));
+      }
+    }
+    return baytlar;
+  }
+
+  /** Veri uzunluğuna uyan en küçük sürümü seçer. */
+  function surumSec(baytSayisi, seviye) {
+    for (var surum = 1; surum <= 10; surum++) {
+      var t = BLOK[seviye][surum];
+      var veriKapasitesi = t[1] * t[2] + t[3] * t[4];
+      var sayacBiti = surum < 10 ? 8 : 16;
+      var gerekliBit = 4 + sayacBiti + baytSayisi * 8;
+      if (gerekliBit <= veriKapasitesi * 8) return surum;
+    }
+    throw new Error('Metin karekod için çok uzun (en fazla sürüm 10).');
+  }
+
+  /* ---------------- Veri kodlama ---------------- */
+
+  function veriKodSozcukleri(baytlar, surum, seviye) {
+    var t = BLOK[seviye][surum];
+    var veriKapasitesi = t[1] * t[2] + t[3] * t[4];
+    var bitler = [];
+
+    function bitEkle(deger, uzunluk) {
+      for (var i = uzunluk - 1; i >= 0; i--) bitler.push((deger >> i) & 1);
+    }
+
+    bitEkle(4, 4);                                   // bayt kipi göstergesi
+    bitEkle(baytlar.length, surum < 10 ? 8 : 16);    // karakter sayacı
+    for (var i = 0; i < baytlar.length; i++) bitEkle(baytlar[i], 8);
+
+    // Sonlandırıcı: en fazla dört sıfır bit
+    var bosluk = veriKapasitesi * 8 - bitler.length;
+    bitEkle(0, Math.min(4, bosluk));
+
+    // Bayt sınırına tamamla
+    while (bitler.length % 8 !== 0) bitler.push(0);
+
+    // Bitleri kod sözcüklerine çevir
+    var kodlar = [];
+    for (var j = 0; j < bitler.length; j += 8) {
+      var bayt = 0;
+      for (var k = 0; k < 8; k++) bayt = (bayt << 1) | bitler[j + k];
+      kodlar.push(bayt);
+    }
+
+    // Dolgu baytları
+    var dolgu = [0xec, 0x11];
+    var d = 0;
+    while (kodlar.length < veriKapasitesi) kodlar.push(dolgu[d++ % 2]);
+
+    return kodlar;
+  }
+
+  function uretecPolinomu(derece) {
+    var polinom = [1];
+    for (var i = 0; i < derece; i++) {
+      var yeni = new Array(polinom.length + 1);
+      for (var s = 0; s < yeni.length; s++) yeni[s] = 0;
+      for (var j = 0; j < polinom.length; j++) {
+        yeni[j] ^= polinom[j];
+        yeni[j + 1] ^= carp(polinom[j], US[i]);
+      }
+      polinom = yeni;
+    }
+    return polinom;
+  }
+
+  function hataDuzeltmeKodlari(veri, adet) {
+    var uretec = uretecPolinomu(adet);
+    var kalan = veri.slice();
+    for (var s = 0; s < adet; s++) kalan.push(0);
+
+    for (var i = 0; i < veri.length; i++) {
+      var katsayi = kalan[i];
+      if (katsayi === 0) continue;
+      for (var j = 0; j < uretec.length; j++) {
+        kalan[i + j] ^= carp(uretec[j], katsayi);
+      }
+    }
+    return kalan.slice(veri.length);
+  }
+
+  /** Blokları oluşturup veri ve hata düzeltme sözcüklerini araya serpiştirir. */
+  function nihaiKodSozcukleri(baytlar, surum, seviye) {
+    var t = BLOK[seviye][surum];
+    var hdAdet = t[0];
+    var tumVeri = veriKodSozcukleri(baytlar, surum, seviye);
+
+    var veriBloklari = [];
+    var hdBloklari = [];
+    var konum = 0;
+
+    function blokEkle(adet, uzunluk) {
+      for (var i = 0; i < adet; i++) {
+        var blok = tumVeri.slice(konum, konum + uzunluk);
+        konum += uzunluk;
+        veriBloklari.push(blok);
+        hdBloklari.push(hataDuzeltmeKodlari(blok, hdAdet));
+      }
+    }
+
+    blokEkle(t[1], t[2]);
+    blokEkle(t[3], t[4]);
+
+    var sonuc = [];
+    var enUzunVeri = Math.max(t[2], t[4]);
+    for (var i = 0; i < enUzunVeri; i++) {
+      for (var b = 0; b < veriBloklari.length; b++) {
+        if (i < veriBloklari[b].length) sonuc.push(veriBloklari[b][i]);
+      }
+    }
+    for (var j = 0; j < hdAdet; j++) {
+      for (var c = 0; c < hdBloklari.length; c++) sonuc.push(hdBloklari[c][j]);
+    }
+    return sonuc;
+  }
+
+  /* ---------------- Biçim ve sürüm bilgisi ---------------- */
+
+  function bicimBilgisi(seviye, maske) {
+    var veri = (SEVIYE_BIT[seviye] << 3) | maske;
+    var kalan = veri << 10;
+    for (var i = 14; i >= 10; i--) {
+      if ((kalan >> i) & 1) kalan ^= 0x537 << (i - 10);
+    }
+    return ((veri << 10) | kalan) ^ 0x5412;
+  }
+
+  function surumBilgisi(surum) {
+    var kalan = surum << 12;
+    for (var i = 17; i >= 12; i--) {
+      if ((kalan >> i) & 1) kalan ^= 0x1f25 << (i - 12);
+    }
+    return (surum << 12) | kalan;
+  }
+
+  /* ---------------- Matris kurulumu ---------------- */
+
+  function bosMatris(boyut) {
+    var matris = [];
+    for (var i = 0; i < boyut; i++) {
+      var satir = [];
+      for (var j = 0; j < boyut; j++) satir.push(0);
+      matris.push(satir);
+    }
+    return matris;
+  }
+
+  function islevDesenleri(matris, rezerv, surum) {
+    var boyut = matris.length;
+
+    function kare(ustSatir, solKolon, yukseklik, genislik, deger) {
+      for (var i = 0; i < yukseklik; i++) {
+        for (var j = 0; j < genislik; j++) {
+          var s = ustSatir + i, k = solKolon + j;
+          if (s < 0 || k < 0 || s >= boyut || k >= boyut) continue;
+          if (deger !== null) matris[s][k] = deger;
+          rezerv[s][k] = true;
+        }
+      }
+    }
+
+    // Bulucu desenler ve ayırıcıları
+    [[0, 0], [0, boyut - 7], [boyut - 7, 0]].forEach(function (nokta) {
+      var s = nokta[0], k = nokta[1];
+      kare(s - 1, k - 1, 9, 9, 0);      // ayırıcı (beyaz çerçeve)
+      kare(s, k, 7, 7, 1);
+      kare(s + 1, k + 1, 5, 5, 0);
+      kare(s + 2, k + 2, 3, 3, 1);
+    });
+
+    // Zamanlama desenleri
+    for (var i = 8; i < boyut - 8; i++) {
+      var deger = (i % 2 === 0) ? 1 : 0;
+      matris[6][i] = deger; rezerv[6][i] = true;
+      matris[i][6] = deger; rezerv[i][6] = true;
+    }
+
+    // Hizalama desenleri
+    var merkezler = HIZALAMA[surum];
+    for (var a = 0; a < merkezler.length; a++) {
+      for (var b = 0; b < merkezler.length; b++) {
+        var s2 = merkezler[a], k2 = merkezler[b];
+        // Bulucu desenlerle çakışanlar atlanır
+        if ((s2 <= 8 && k2 <= 8) || (s2 <= 8 && k2 >= boyut - 9) || (s2 >= boyut - 9 && k2 <= 8)) continue;
+        kare(s2 - 2, k2 - 2, 5, 5, 1);
+        kare(s2 - 1, k2 - 1, 3, 3, 0);
+        kare(s2, k2, 1, 1, 1);
+      }
+    }
+
+    // Biçim bilgisi alanları ve sabit koyu modül
+    for (var f = 0; f <= 8; f++) {
+      if (f !== 6) { rezerv[8][f] = true; rezerv[f][8] = true; }
+    }
+    for (var g = 0; g < 8; g++) {
+      rezerv[8][boyut - 1 - g] = true;
+      rezerv[boyut - 1 - g][8] = true;
+    }
+    matris[boyut - 8][8] = 1;
+    rezerv[boyut - 8][8] = true;
+
+    // Sürüm bilgisi alanları (sürüm 7 ve üzeri)
+    if (surum >= 7) {
+      for (var v = 0; v < 18; v++) {
+        var satir = Math.floor(v / 3), kolon = boyut - 11 + (v % 3);
+        rezerv[satir][kolon] = true;
+        rezerv[kolon][satir] = true;
+      }
+    }
+  }
+
+  /** Kod sözcüklerini zikzak düzende yerleştirir. */
+  function veriyiYerlestir(matris, rezerv, kodlar, artikBit) {
+    var boyut = matris.length;
+    var bitler = [];
+    for (var i = 0; i < kodlar.length; i++) {
+      for (var b = 7; b >= 0; b--) bitler.push((kodlar[i] >> b) & 1);
+    }
+    for (var r = 0; r < artikBit; r++) bitler.push(0);
+
+    var indeks = 0;
+    var satir = boyut - 1;
+    var yon = -1;
+
+    for (var kolon = boyut - 1; kolon > 0; kolon -= 2) {
+      if (kolon === 6) kolon = 5;  // dikey zamanlama sütunu atlanır
+      while (true) {
+        for (var c = 0; c < 2; c++) {
+          var k = kolon - c;
+          if (!rezerv[satir][k]) {
+            matris[satir][k] = indeks < bitler.length ? bitler[indeks++] : 0;
+          }
+        }
+        satir += yon;
+        if (satir < 0 || satir >= boyut) {
+          satir -= yon;
+          yon = -yon;
+          break;
+        }
+      }
+    }
+  }
+
+  var MASKELER = [
+    function (s, k) { return (s + k) % 2 === 0; },
+    function (s) { return s % 2 === 0; },
+    function (s, k) { return k % 3 === 0; },
+    function (s, k) { return (s + k) % 3 === 0; },
+    function (s, k) { return (Math.floor(s / 2) + Math.floor(k / 3)) % 2 === 0; },
+    function (s, k) { return ((s * k) % 2) + ((s * k) % 3) === 0; },
+    function (s, k) { return (((s * k) % 2) + ((s * k) % 3)) % 2 === 0; },
+    function (s, k) { return (((s + k) % 2) + ((s * k) % 3)) % 2 === 0; }
+  ];
+
+  function maskeUygula(matris, rezerv, maske) {
+    var islev = MASKELER[maske];
+    for (var s = 0; s < matris.length; s++) {
+      for (var k = 0; k < matris.length; k++) {
+        if (!rezerv[s][k] && islev(s, k)) matris[s][k] ^= 1;
+      }
+    }
+  }
+
+  function bicimYerlestir(matris, seviye, maske) {
+    var boyut = matris.length;
+    var bilgi = bicimBilgisi(seviye, maske);
+    function bit(i) { return (bilgi >> (14 - i)) & 1; }
+
+    for (var i = 0; i <= 5; i++) matris[8][i] = bit(i);
+    matris[8][7] = bit(6);
+    matris[8][8] = bit(7);
+    matris[7][8] = bit(8);
+    for (var j = 9; j <= 14; j++) matris[14 - j][8] = bit(j);
+
+    for (var m = 0; m <= 6; m++) matris[boyut - 1 - m][8] = bit(m);
+    for (var n = 7; n <= 14; n++) matris[8][boyut - 15 + n] = bit(n);
+
+    matris[boyut - 8][8] = 1;
+  }
+
+  function surumYerlestir(matris, surum) {
+    if (surum < 7) return;
+    var boyut = matris.length;
+    var bilgi = surumBilgisi(surum);
+    for (var i = 0; i < 18; i++) {
+      var deger = (bilgi >> i) & 1;
+      var satir = Math.floor(i / 3), kolon = boyut - 11 + (i % 3);
+      matris[satir][kolon] = deger;
+      matris[kolon][satir] = deger;
+    }
+  }
+
+  /* ---------------- Maske seçimi ---------------- */
+
+  function cezaPuani(matris) {
+    var boyut = matris.length;
+    var puan = 0;
+    var i, j;
+
+    // Kural 1: aynı renkten 5 ve üzeri ardışık modül
+    function diziCezasi(getir) {
+      var toplam = 0;
+      for (i = 0; i < boyut; i++) {
+        var sayac = 1;
+        for (j = 1; j < boyut; j++) {
+          if (getir(i, j) === getir(i, j - 1)) {
+            sayac++;
+          } else {
+            if (sayac >= 5) toplam += sayac - 2;
+            sayac = 1;
+          }
+        }
+        if (sayac >= 5) toplam += sayac - 2;
+      }
+      return toplam;
+    }
+    puan += diziCezasi(function (s, k) { return matris[s][k]; });
+    puan += diziCezasi(function (s, k) { return matris[k][s]; });
+
+    // Kural 2: 2x2 aynı renk blokları
+    for (i = 0; i < boyut - 1; i++) {
+      for (j = 0; j < boyut - 1; j++) {
+        var d = matris[i][j];
+        if (d === matris[i][j + 1] && d === matris[i + 1][j] && d === matris[i + 1][j + 1]) puan += 3;
+      }
+    }
+
+    // Kural 3: bulucu desene benzeyen diziler
+    var desen1 = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    var desen2 = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+    function desenAra(getir) {
+      var toplam = 0;
+      for (i = 0; i < boyut; i++) {
+        for (j = 0; j <= boyut - 11; j++) {
+          var e1 = true, e2 = true;
+          for (var k = 0; k < 11; k++) {
+            var deger = getir(i, j + k);
+            if (deger !== desen1[k]) e1 = false;
+            if (deger !== desen2[k]) e2 = false;
+          }
+          if (e1) toplam += 40;
+          if (e2) toplam += 40;
+        }
+      }
+      return toplam;
+    }
+    puan += desenAra(function (s, k) { return matris[s][k]; });
+    puan += desenAra(function (s, k) { return matris[k][s]; });
+
+    // Kural 4: koyu modül oranının %50'den sapması.
+    // ISO/IEC 18004: oranın önceki ve sonraki 5'in katı bulunur, ikisinin de
+    // 50'den farkının mutlak değeri alınır, küçüğü 5'e bölünüp 10 ile çarpılır.
+    // (Yaygın bazı kütüphaneler bunu ceil(oran/5)-10 diye kısaltır; o kısaltma
+    // oran 50-55 aralığındayken gereksiz ceza verir.)
+    var koyu = 0;
+    for (i = 0; i < boyut; i++) {
+      for (j = 0; j < boyut; j++) koyu += matris[i][j];
+    }
+    var oran = (koyu * 100) / (boyut * boyut);
+    var alt = Math.floor(oran / 5) * 5;
+    var ust = Math.ceil(oran / 5) * 5;
+    puan += Math.min(Math.abs(alt - 50), Math.abs(ust - 50)) / 5 * 10;
+
+    return puan;
+  }
+
+  /* ---------------- Dışa açılan arayüz ---------------- */
+
+  /**
+   * Metni karekod matrisine çevirir.
+   * @param {string} metin
+   * @param {{seviye?: string, maske?: number}} secenekler
+   * @return {{boyut: number, matris: number[][], surum: number}}
+   */
+  function olustur(metin, secenekler) {
+    secenekler = secenekler || {};
+    var seviye = secenekler.seviye || 'M';
+    if (!BLOK[seviye]) throw new Error('Desteklenmeyen hata düzeltme seviyesi: ' + seviye);
+
+    var baytlar = metniBaytaCevir(String(metin));
+    var surum = surumSec(baytlar.length, seviye);
+    var boyut = surum * 4 + 17;
+    var kodlar = nihaiKodSozcukleri(baytlar, surum, seviye);
+
+    var enIyi = null;
+    var denenecek = (secenekler.maske === undefined || secenekler.maske === null)
+      ? [0, 1, 2, 3, 4, 5, 6, 7]
+      : [secenekler.maske];
+
+    for (var m = 0; m < denenecek.length; m++) {
+      var matris = bosMatris(boyut);
+      var rezerv = bosMatris(boyut).map(function (satir) {
+        return satir.map(function () { return false; });
+      });
+
+      islevDesenleri(matris, rezerv, surum);
+      veriyiYerlestir(matris, rezerv, kodlar, ARTIK_BIT[surum]);
+      maskeUygula(matris, rezerv, denenecek[m]);
+      bicimYerlestir(matris, seviye, denenecek[m]);
+      surumYerlestir(matris, surum);
+
+      var puan = denenecek.length === 1 ? 0 : cezaPuani(matris);
+      if (enIyi === null || puan < enIyi.puan) {
+        enIyi = { matris: matris, puan: puan, maske: denenecek[m] };
+      }
+    }
+
+    return { boyut: boyut, matris: enIyi.matris, surum: surum, maske: enIyi.maske };
+  }
+
+  /**
+   * Karekodu ölçeklenebilir SVG olarak döndürür.
+   * @param {string} metin
+   * @param {{kenarlik?: number, seviye?: string, renk?: string, zemin?: string}} secenekler
+   */
+  function svg(metin, secenekler) {
+    secenekler = secenekler || {};
+    var kenarlik = secenekler.kenarlik === undefined ? 4 : secenekler.kenarlik;
+    var renk = secenekler.renk || '#000000';
+    var zemin = secenekler.zemin || '#ffffff';
+
+    var sonuc = olustur(metin, secenekler);
+    var tam = sonuc.boyut + kenarlik * 2;
+    var yol = '';
+
+    for (var s = 0; s < sonuc.boyut; s++) {
+      for (var k = 0; k < sonuc.boyut; k++) {
+        if (sonuc.matris[s][k]) {
+          yol += 'M' + (k + kenarlik) + ' ' + (s + kenarlik) + 'h1v1h-1z';
+        }
+      }
+    }
+
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + tam + ' ' + tam + '" ' +
+      'width="100%" height="100%" shape-rendering="crispEdges" role="img" aria-label="Karekod">' +
+      '<rect width="' + tam + '" height="' + tam + '" fill="' + zemin + '"/>' +
+      '<path d="' + yol + '" fill="' + renk + '"/></svg>';
+  }
+
+  // cezaPuani testlerde maske seçimini doğrulamak için dışa açılır.
+  return { olustur: olustur, svg: svg, cezaPuani: cezaPuani };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = KAREKOD;
+</script>

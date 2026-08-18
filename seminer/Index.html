@@ -1,0 +1,331 @@
+<!-- SeminerYoklama - yönetim arayüzü -->
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('Stil'); ?>
+
+<!-- ================= GİRİŞ ================= -->
+<div id="girisEkrani" class="giris-ekrani">
+  <form id="girisFormu" class="giris-kutu" autocomplete="on">
+    <div class="giris-logo">
+      <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M7 8h4v4H7zM14 8h3M14 11h3" stroke="currentColor" stroke-width="1.5" fill="none"/>
+      </svg>
+    </div>
+    <h1>Seminer Yoklama</h1>
+    <p class="giris-alt"><?= kurumAdi ?></p>
+
+    <label for="girisKullanici">Kullanıcı adı</label>
+    <input id="girisKullanici" name="username" type="text" autocomplete="username"
+           autocapitalize="none" spellcheck="false" required>
+
+    <label for="girisSifre">Şifre</label>
+    <input id="girisSifre" name="password" type="password" autocomplete="current-password" required>
+
+    <div id="girisHata" class="uyari-kutu gizli"></div>
+
+    <button type="submit" id="girisDugmesi" class="dugme birincil tam">Giriş yap</button>
+    <p class="giris-not">Bu ekran eğitim sorumluları içindir. Seminere katılacaklar
+      karekodu okutur veya ekrandaki kodu girer.</p>
+  </form>
+</div>
+
+<!-- ================= UYGULAMA ================= -->
+<div id="uygulama" class="gizli">
+  <header class="ust-cubuk">
+    <div class="ust-sol">
+      <span class="marka">Seminer Yoklama</span>
+      <span class="klinik" id="kurumBasligi"><?= kurumAdi ?></span>
+    </div>
+    <div class="ust-sag">
+      <button class="dugme sade minik" id="yenileDugmesi" title="Yenile">↻</button>
+      <div class="kullanici-menu">
+        <button class="dugme sade minik" id="kullaniciDugmesi"><span id="kullaniciAdiEtiket">—</span> ▾</button>
+        <div class="acilir gizli" id="kullaniciAcilir">
+          <button class="acilir-oge" data-eylem="sifreDegistir">Şifre değiştir</button>
+          <button class="acilir-oge" data-eylem="ayarlar">Ayarlar</button>
+          <button class="acilir-oge" data-eylem="cikis">Çıkış yap</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="sekmeler" id="sekmeler">
+    <button class="sekme etkin" data-gorunum="seminerler">Seminerler</button>
+    <button class="sekme" data-gorunum="program">Program</button>
+    <button class="sekme" data-gorunum="rapor">Rapor</button>
+    <button class="sekme yonetici gizli" data-gorunum="ayar">Ayarlar</button>
+  </nav>
+
+  <main id="icerik">
+
+    <!-- ---------- SEMİNER SEÇİMİ (ilk ekran) ---------- -->
+    <section class="gorunum" id="gorunum-seminerler">
+      <div class="filtre-kart">
+        <input id="filtreArama" type="search" placeholder="Konu, konuşmacı, yer ara…">
+        <select id="filtreKapsam">
+          <option value="yaklasan">Bugün ve sonrası</option>
+          <option value="bugun">Yalnızca bugün</option>
+          <option value="gecmis">Geçmiş</option>
+          <option value="">Tümü</option>
+        </select>
+        <select id="filtreDonem"><option value="">Tüm dönemler</option></select>
+      </div>
+      <div class="liste-bilgi" id="listeBilgi"></div>
+      <div id="seminerListesi"></div>
+    </section>
+
+    <!-- ---------- SUNUM / KAREKOD EKRANI ---------- -->
+    <section class="gorunum gizli" id="gorunum-sunum">
+      <div class="bolum-baslik sunum-gizle">
+        <button class="dugme sade" id="sunumGeri">← Seminer listesi</button>
+        <div>
+          <button class="dugme sade" id="tamEkran">Tam ekran</button>
+          <button class="dugme sade" id="elleEkleAc">Elle katılım ekle</button>
+        </div>
+      </div>
+
+      <div class="sunum">
+        <div class="sunum-kart">
+          <div class="sunum-baslik" id="sunumKonu">—</div>
+          <div class="sunum-alt" id="sunumAlt">—</div>
+
+          <div id="yoklamaKapaliKutu" class="gizli" style="text-align:center;padding:26px 10px">
+            <p style="color:var(--soluk);margin-top:0">
+              Katılımcıların kaydolabilmesi için yoklamayı başlatın.
+            </p>
+            <button class="dugme birincil" id="yoklamaBaslat">Yoklamayı başlat</button>
+          </div>
+
+          <div id="yoklamaAcikKutu" class="gizli">
+            <div class="karekod-kutu" id="karekodKutusu"></div>
+            <div class="kod-metni" id="kodMetni">—</div>
+            <div class="kod-aciklama" id="kodAciklama">—</div>
+            <div class="kod-sayac" id="kodSayaci"></div>
+            <div class="form-alt sunum-gizle" style="justify-content:center">
+              <button class="dugme tehlikeli" id="yoklamaKapat">Yoklamayı kapat</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sunum-kart">
+          <div class="bolum-baslik">
+            <h2>Katılanlar</h2>
+            <span class="sayac-buyuk" id="katilimSayaci">0</span>
+          </div>
+          <div class="canli-liste" id="canliListe"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- PROGRAM ---------- -->
+    <section class="gorunum gizli" id="gorunum-program">
+      <div class="form-kart">
+        <div class="bolum-baslik">
+          <h2 id="seminerFormBasligi">Yeni seminer</h2>
+          <button class="dugme sade minik gizli" id="seminerFormIptal">Yeni kayda dön</button>
+        </div>
+        <form id="seminerFormu">
+          <input type="hidden" id="seminerId">
+          <div class="izgara">
+            <div class="alan">
+              <label for="f_tarih">Tarih *</label>
+              <input id="f_tarih" type="date" required>
+            </div>
+            <div class="alan dar">
+              <label for="f_baslangicSaati">Başlangıç</label>
+              <input id="f_baslangicSaati" type="time">
+            </div>
+            <div class="alan dar">
+              <label for="f_bitisSaati">Bitiş</label>
+              <input id="f_bitisSaati" type="time">
+            </div>
+            <div class="alan genis">
+              <label for="f_konu">Konu *</label>
+              <input id="f_konu" required autocomplete="off">
+            </div>
+            <div class="alan">
+              <label for="f_konusmaci">Konuşmacı</label>
+              <input id="f_konusmaci" autocomplete="off">
+            </div>
+            <div class="alan">
+              <label for="f_moderator">Moderatör</label>
+              <input id="f_moderator" autocomplete="off">
+            </div>
+            <div class="alan">
+              <label for="f_tur">Tür</label>
+              <select id="f_tur"></select>
+            </div>
+            <div class="alan">
+              <label for="f_yer">Yer</label>
+              <input id="f_yer" autocomplete="off">
+            </div>
+            <div class="alan">
+              <label for="f_donem">Dönem</label>
+              <input id="f_donem" list="liste_donem" placeholder="örn. 2026-2027" autocomplete="off">
+              <datalist id="liste_donem"></datalist>
+            </div>
+            <div class="alan">
+              <label for="f_durum">Durum</label>
+              <select id="f_durum"></select>
+            </div>
+            <div class="alan genis">
+              <label for="f_notlar">Not</label>
+              <input id="f_notlar" autocomplete="off">
+            </div>
+          </div>
+          <div class="form-alt">
+            <button type="submit" class="dugme birincil" id="seminerKaydetDugmesi">Kaydet</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="form-kart">
+        <h2>Yıllık programı toplu yükle</h2>
+        <p style="color:var(--soluk);font-size:.86rem;margin-top:0">
+          Programı Excel'den veya Word'den kopyalayıp aşağıya yapıştırın. Her satır bir seminer olmalı:
+          <br><b>Tarih · Saat · Konu · Konuşmacı · Moderatör · Yer</b> — sütunlar sekme, <code>|</code>
+          veya <code>;</code> ile ayrılabilir. Saat sütunu yoksa varsayılan saat kullanılır.
+          Aynı tarih ve konudaki kayıtlar tekrar eklenmez.
+        </p>
+        <div class="izgara">
+          <div class="alan">
+            <label for="p_donem">Dönem</label>
+            <input id="p_donem" placeholder="örn. 2026-2027">
+          </div>
+          <div class="alan">
+            <label for="p_tur">Tür</label>
+            <select id="p_tur"></select>
+          </div>
+          <div class="alan">
+            <label for="p_yer">Varsayılan yer</label>
+            <input id="p_yer" placeholder="örn. Seminer Salonu">
+          </div>
+        </div>
+        <div class="alan genis" style="margin-top:12px">
+          <label for="p_metin">Program metni</label>
+          <textarea id="p_metin" class="yapistir-alani" rows="10"
+            placeholder="05.10.2026&#9;08:00&#9;Preoperatif değerlendirme&#9;Dr. Mehmet Kaya"></textarea>
+        </div>
+        <div class="form-alt">
+          <button class="dugme sade" id="programOnizle">Önizle</button>
+          <button class="dugme birincil" id="programYukle" disabled>Programı yükle</button>
+        </div>
+        <div id="onizlemeAlani"></div>
+      </div>
+    </section>
+
+    <!-- ---------- RAPOR ---------- -->
+    <section class="gorunum gizli" id="gorunum-rapor">
+      <div class="filtre-kart">
+        <select id="raporDonem"><option value="">Tüm dönemler</option></select>
+        <input id="raporBaslangic" type="date" title="Başlangıç">
+        <input id="raporBitis" type="date" title="Bitiş">
+        <button class="dugme birincil" id="raporGetir">Raporu getir</button>
+        <button class="dugme sade" data-csv="katilim">Katılım CSV</button>
+        <button class="dugme sade" data-csv="cizelge">Devam çizelgesi CSV</button>
+        <button class="dugme sade" data-csv="seminer">Seminer listesi CSV</button>
+      </div>
+      <div id="raporIcerik"></div>
+    </section>
+
+    <!-- ---------- AYARLAR ---------- -->
+    <section class="gorunum gizli" id="gorunum-ayar">
+      <div class="form-kart">
+        <h2>Genel ayarlar</h2>
+        <div class="izgara">
+          <div class="alan genis">
+            <label for="a_kurumAdi">Kurum / klinik adı</label>
+            <input id="a_kurumAdi">
+          </div>
+          <div class="alan">
+            <label for="a_egitimYili">Aktif eğitim yılı</label>
+            <input id="a_egitimYili" placeholder="2026-2027">
+          </div>
+          <div class="alan">
+            <label for="a_kodYenilemeSaniye">Karekod yenileme (saniye)</label>
+            <input id="a_kodYenilemeSaniye" type="number" min="0" max="3600">
+          </div>
+          <div class="alan">
+            <label for="a_mukerrerEngelle">Aynı kişi iki kez kaydolabilsin mi?</label>
+            <select id="a_mukerrerEngelle">
+              <option value="evet">Hayır, engelle (önerilen)</option>
+              <option value="hayir">Evet, serbest</option>
+            </select>
+          </div>
+          <div class="alan">
+            <label for="a_sicilZorunlu">Sicil / kurum no zorunlu mu?</label>
+            <select id="a_sicilZorunlu">
+              <option value="hayir">Hayır</option>
+              <option value="evet">Evet</option>
+            </select>
+          </div>
+          <div class="alan">
+            <label for="a_birimZorunlu">Birim / klinik zorunlu mu?</label>
+            <select id="a_birimZorunlu">
+              <option value="hayir">Hayır</option>
+              <option value="evet">Evet</option>
+            </select>
+          </div>
+          <div class="alan">
+            <label for="a_varsayilanYer">Varsayılan yer</label>
+            <input id="a_varsayilanYer">
+          </div>
+          <div class="alan dar">
+            <label for="a_varsayilanBaslangic">Varsayılan başlangıç</label>
+            <input id="a_varsayilanBaslangic" type="time">
+          </div>
+          <div class="alan dar">
+            <label for="a_varsayilanBitis">Varsayılan bitiş</label>
+            <input id="a_varsayilanBitis" type="time">
+          </div>
+          <div class="alan genis">
+            <label for="a_webUygulamaAdresi">Web uygulaması adresi
+              <span class="ipucu">(boşsa sistem kendi adresini kullanır)</span></label>
+            <input id="a_webUygulamaAdresi" placeholder="https://script.google.com/macros/s/.../exec">
+          </div>
+        </div>
+        <div class="form-alt">
+          <button class="dugme birincil" id="ayarKaydet">Ayarları kaydet</button>
+        </div>
+      </div>
+
+      <div class="form-kart">
+        <div class="bolum-baslik">
+          <h2>Kullanıcılar</h2>
+          <button class="dugme birincil minik" id="kullaniciEkleAc">+ Kullanıcı ekle</button>
+        </div>
+        <div id="kullaniciListesi" class="liste"></div>
+      </div>
+
+      <div class="form-kart">
+        <div class="bolum-baslik">
+          <h2>İşlem kayıtları</h2>
+          <button class="dugme sade minik" id="logGetir">Getir</button>
+        </div>
+        <div id="logListesi" class="liste kucuk"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="alt-bilgi">
+    Seminer Yoklama v<?= surum ?> · Veriler yalnızca kliniğinizin Google hesabındaki e-tabloda saklanır.
+  </footer>
+</div>
+
+<div id="katman" class="katman gizli">
+  <div class="katman-kutu" role="dialog" aria-modal="true">
+    <div class="katman-ust">
+      <h2 id="katmanBaslik">—</h2>
+      <button class="dugme sade minik" id="katmanKapat" aria-label="Kapat">✕</button>
+    </div>
+    <div class="katman-icerik" id="katmanIcerik"></div>
+  </div>
+</div>
+
+<div id="bildirim" class="bildirim gizli"></div>
+<div id="yukleniyor" class="yukleniyor gizli"><div class="donen"></div></div>
+
+<?!= include('Karekod'); ?>
+<?!= include('Uygulama'); ?>

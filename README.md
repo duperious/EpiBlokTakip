@@ -1,11 +1,24 @@
+# Klinik uygulamaları
+
+Anesteziyoloji ve reanimasyon kliniği için iki bağımsız web uygulaması. İkisi de
+Google Apps Script üzerinde çalışır, verileri kendi Google hesabınızdaki bir
+E-Tablo dosyasında tutar. Sunucu kiralamak, ücret ödemek veya veriyi üçüncü bir
+tarafa göndermek gerekmez.
+
+| Uygulama | Ne yapar | Klasör |
+|---|---|---|
+| **EpiBlokTakip** | Epidural / perinöral kateter ve sinir bloğu takibi, VAS izlemi | [`src/`](src/) — bu dosya |
+| **SeminerYoklama** | Seminer programı ve karekodlu yoklama, devam çizelgesi | [`seminer/`](seminer/) — [kurulum rehberi](seminer/README.md) |
+
+Her uygulamanın **kendi E-Tablo dosyası, kendi Apps Script projesi ve kendi
+kullanıcı listesi** vardır; birbirinden bağımsız kurulurlar.
+
+---
+
 # EpiBlokTakip
 
 Anestezi ve reanimasyon kliniklerinde **epidural kateter**, **perinöral ağrı kateteri**
 ve **sinir bloklarının** takibi için şifre korumalı bir web uygulaması.
-
-Google Apps Script üzerinde çalışır, verileri kendi Google hesabınızdaki bir
-E-Tablo dosyasında tutar. Sunucu kiralamak, ücret ödemek veya veriyi üçüncü bir
-tarafa göndermek gerekmez.
 
 ---
 
@@ -261,13 +274,24 @@ Sunucu tarafı mantığı, Apps Script servislerinin bellek içi taklidi üzerin
 test edilir. Google'da hiçbir şey değiştirmez:
 
 ```bash
-node test/testler.js        # 58 test
+npm test                    # üç takımın hepsi (126 test)
+
+node test/testler.js        # EpiBlokTakip — 58 test
+node test/seminerTestleri.js # SeminerYoklama — 45 test
+node test/karekodTesti.js   # Karekod üreticisi — 23 test (npm install gerektirir)
+
 EPIBLOK_AYRINTILI=1 node test/testler.js   # sunucu uyarılarını da göster
 ```
 
 Kapsam: kimlik doğrulama ve yetkilendirme, oturum yaşam döngüsü, kaba kuvvet
 kilidi, kayıt doğrulamaları, süre hesapları, uyarı eşikleri, kateter çekme
-kuralları, filtreler, raporlar ve formül enjeksiyonu koruması.
+kuralları, filtreler, raporlar ve formül enjeksiyonu koruması. Seminer tarafında
+ayrıca yoklama kodu üretimi ve süre denetimi, mükerrer katılım engeli, toplu
+program ayrıştırma ve devam çizelgesi hesapları sınanır.
+
+Karekod üreticisi, bağımsız bir uygulamayla (npm `qrcode`) sürüm 1-10, iki hata
+düzeltme seviyesi ve sekiz maskenin tamamında modül modül karşılaştırılır.
+`qrcode` yalnızca testler içindir; uygulamaya girmez.
 
 ### clasp ile kurulum
 

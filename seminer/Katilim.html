@@ -1,0 +1,279 @@
+<!-- SeminerYoklama - katılımcı sayfası (giriş gerektirmez) -->
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('Stil'); ?>
+
+<div class="giris-ekrani">
+  <div class="giris-kutu" style="max-width:430px">
+
+    <!-- ---------- Kod girme ---------- -->
+    <div id="kodBolumu" class="gizli">
+      <div class="giris-logo">
+        <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M14 14h3v3h-3zM19 19h2M14 19v2h2" stroke="currentColor" stroke-width="1.7" fill="none"/>
+        </svg>
+      </div>
+      <h1>Seminer yoklaması</h1>
+      <p class="giris-alt"><?= kurumAdi ?></p>
+
+      <form id="kodFormu">
+        <label for="kodAlani">Ekrandaki 6 haneli kod</label>
+        <input id="kodAlani" type="text" inputmode="latin" autocapitalize="characters"
+               autocomplete="off" spellcheck="false" maxlength="8"
+               style="text-transform:uppercase;letter-spacing:.3em;font-size:1.5rem;text-align:center"
+               required>
+        <div id="kodHata" class="uyari-kutu gizli"></div>
+        <button type="submit" class="dugme birincil tam">Devam et</button>
+      </form>
+      <p class="giris-not">Karekodu telefonunuzun kamerasıyla okutabilir ya da
+        seminer ekranındaki kodu buraya yazabilirsiniz.</p>
+    </div>
+
+    <!-- ---------- Katılım formu ---------- -->
+    <div id="formBolumu" class="gizli">
+      <h1 id="seminerKonu">—</h1>
+      <p class="giris-alt" id="seminerAlt">—</p>
+
+      <form id="katilimFormu">
+        <label for="k_adSoyad">Ad Soyad *</label>
+        <input id="k_adSoyad" autocomplete="name" required>
+
+        <label for="k_unvan">Ünvan</label>
+        <select id="k_unvan"></select>
+
+        <label for="k_sicilNo">Sicil / kurum no <span class="ipucu" id="sicilEtiket">(isteğe bağlı)</span></label>
+        <input id="k_sicilNo" inputmode="numeric" autocomplete="off">
+
+        <label for="k_birim">Birim / klinik <span class="ipucu" id="birimEtiket">(isteğe bağlı)</span></label>
+        <input id="k_birim" autocomplete="organization">
+
+        <div id="formHata" class="uyari-kutu gizli"></div>
+        <button type="submit" class="dugme birincil tam" id="kaydetDugmesi">Yoklamaya katıl</button>
+      </form>
+      <p class="giris-not">Bilgileriniz bu cihazda hatırlanır; bir sonraki seminerde
+        yalnızca karekodu okutmanız yeterli olur.</p>
+    </div>
+
+    <!-- ---------- Sonuç ---------- -->
+    <div id="sonucBolumu" class="gizli" style="text-align:center">
+      <div style="font-size:3.6rem;line-height:1;color:var(--iyi)">✓</div>
+      <h1 style="margin-top:10px">Kaydınız alındı</h1>
+      <p class="giris-alt" id="sonucMetni">—</p>
+      <div class="bilgi-kutu" id="sonucKutusu"></div>
+      <button class="dugme sade tam" id="yeniKayit">Başka bir kişi için kaydet</button>
+    </div>
+
+    <!-- ---------- Hata ---------- -->
+    <div id="hataBolumu" class="gizli" style="text-align:center">
+      <div style="font-size:3.2rem;line-height:1;color:var(--uyari)">⚠</div>
+      <h1 style="margin-top:10px">Kayıt yapılamadı</h1>
+      <p class="giris-alt" id="hataMetni">—</p>
+      <button class="dugme birincil tam" id="tekrarDene">Kodu yeniden gir</button>
+    </div>
+
+    <div id="yukleme" style="text-align:center;padding:26px">
+      <div class="donen" style="border-color:var(--cizgi);border-top-color:var(--ana);margin:0 auto"></div>
+      <p class="giris-alt" style="margin-top:12px">Yükleniyor…</p>
+    </div>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+ * Katılımcı sayfası
+ * Karekodla gelindiğinde ?s=<seminerId>&k=<kod> parametreleri dolu gelir;
+ * doğrudan adrese girildiğinde kullanıcıdan kod istenir.
+ * ===================================================================== */
+
+// Değerler sunucuda [A-Za-z0-9-] kümesine indirgenmiştir; tırnak içine
+// doğrudan gömülmeleri güvenlidir.
+var BASLANGIC = {
+  seminerId: '<?!= seminerId ?>',
+  kod: '<?!= kod ?>'
+};
+
+var KISI_ANAHTARI = 'seminer_katilimci';
+var durum = { seminerId: '', kod: '', alanlar: null };
+
+function el(kimlik) { return document.getElementById(kimlik); }
+
+function bolumGoster(ad) {
+  ['kodBolumu', 'formBolumu', 'sonucBolumu', 'hataBolumu', 'yukleme'].forEach(function (b) {
+    el(b).classList.toggle('gizli', b !== ad);
+  });
+}
+
+function hataYaz(elemanId, mesaj) {
+  var kutu = el(elemanId);
+  if (mesaj) {
+    kutu.textContent = mesaj;
+    kutu.classList.remove('gizli');
+  } else {
+    kutu.classList.add('gizli');
+  }
+}
+
+function cagir(islem, veri) {
+  return new Promise(function (coz, redet) {
+    google.script.run
+      .withSuccessHandler(function (yanit) {
+        if (!yanit || !yanit.ok) {
+          redet(new Error((yanit && yanit.mesaj) ? yanit.mesaj : 'Bilinmeyen bir hata oluştu.'));
+          return;
+        }
+        coz(yanit.veri);
+      })
+      .withFailureHandler(function (hata) {
+        redet(new Error(hata && hata.message ? hata.message : 'Sunucuya ulaşılamadı.'));
+      })
+      .api({ islem: islem, veri: veri || {} });
+  });
+}
+
+/* ------------------------- akış ------------------------- */
+
+document.addEventListener('DOMContentLoaded', function () {
+  el('kodFormu').addEventListener('submit', function (olay) {
+    olay.preventDefault();
+    hataYaz('kodHata', '');
+    ekraniGetir('', el('kodAlani').value);
+  });
+
+  el('katilimFormu').addEventListener('submit', katilimGonder);
+
+  el('tekrarDene').addEventListener('click', function () {
+    el('kodAlani').value = '';
+    bolumGoster('kodBolumu');
+    el('kodAlani').focus();
+  });
+
+  el('yeniKayit').addEventListener('click', function () {
+    el('k_adSoyad').value = '';
+    el('k_sicilNo').value = '';
+    bolumGoster('formBolumu');
+    el('k_adSoyad').focus();
+  });
+
+  if (BASLANGIC.kod) {
+    ekraniGetir(BASLANGIC.seminerId, BASLANGIC.kod);
+  } else {
+    bolumGoster('kodBolumu');
+    setTimeout(function () { el('kodAlani').focus(); }, 150);
+  }
+});
+
+/** Kodu doğrulayıp seminer bilgisini ve form alanlarını getirir. */
+function ekraniGetir(seminerId, kod) {
+  bolumGoster('yukleme');
+  cagir('katilimEkrani', { seminerId: seminerId, kod: kod }).then(function (veri) {
+    if (!veri.gecerli) {
+      // Karekodla gelindiyse kod ekranına düş, elle girildiyse hatayı göster.
+      if (BASLANGIC.kod && !el('kodAlani').value) {
+        el('hataMetni').textContent = veri.mesaj;
+        bolumGoster('hataBolumu');
+      } else {
+        bolumGoster('kodBolumu');
+        hataYaz('kodHata', veri.mesaj);
+      }
+      return;
+    }
+
+    durum.seminerId = veri.seminer.id;
+    durum.kod = kod;
+    durum.alanlar = veri.alanlar;
+
+    el('seminerKonu').textContent = veri.seminer.konu;
+    el('seminerAlt').textContent = [
+      tarihBicimle(veri.seminer.tarih),
+      (veri.seminer.baslangicSaati || '').slice(0, 5),
+      veri.seminer.konusmaci ? 'Konuşmacı: ' + veri.seminer.konusmaci : '',
+      veri.seminer.yer
+    ].filter(Boolean).join(' · ');
+
+    el('k_unvan').innerHTML = '<option value="">—</option>' +
+      veri.alanlar.unvanlar.map(function (u) {
+        return '<option value="' + u.replace(/"/g, '&quot;') + '">' + u + '</option>';
+      }).join('');
+
+    el('sicilEtiket').textContent = veri.alanlar.sicilZorunlu ? '(zorunlu)' : '(isteğe bağlı)';
+    el('birimEtiket').textContent = veri.alanlar.birimZorunlu ? '(zorunlu)' : '(isteğe bağlı)';
+    el('k_sicilNo').required = !!veri.alanlar.sicilZorunlu;
+    el('k_birim').required = !!veri.alanlar.birimZorunlu;
+
+    kisiyiGeriYukle();
+    bolumGoster('formBolumu');
+    if (!el('k_adSoyad').value) setTimeout(function () { el('k_adSoyad').focus(); }, 150);
+  }).catch(function (hata) {
+    el('hataMetni').textContent = hata.message;
+    bolumGoster('hataBolumu');
+  });
+}
+
+function katilimGonder(olay) {
+  olay.preventDefault();
+  hataYaz('formHata', '');
+  el('kaydetDugmesi').disabled = true;
+
+  var veri = {
+    seminerId: durum.seminerId,
+    kod: durum.kod,
+    adSoyad: el('k_adSoyad').value,
+    unvan: el('k_unvan').value,
+    sicilNo: el('k_sicilNo').value,
+    birim: el('k_birim').value
+  };
+
+  cagir('katilimKaydet', veri).then(function (sonuc) {
+    el('kaydetDugmesi').disabled = false;
+    kisiyiHatirla();
+    el('sonucMetni').textContent = sonuc.seminerKonusu;
+    el('sonucKutusu').innerHTML = '<b>' + metniKac(sonuc.adSoyad) + '</b><br>' +
+      'Kayıt saati: ' + metniKac((sonuc.zaman || '').replace('T', ' '));
+    bolumGoster('sonucBolumu');
+  }).catch(function (hata) {
+    el('kaydetDugmesi').disabled = false;
+    hataYaz('formHata', hata.message);
+  });
+}
+
+/* ------------------------- yardımcılar ------------------------- */
+
+function metniKac(deger) {
+  return String(deger === null || deger === undefined ? '' : deger)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function tarihBicimle(metin) {
+  if (!metin) return '';
+  var p = String(metin).split('-');
+  return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : metin;
+}
+
+/** Katılımcı bilgilerini bu cihazda saklar; sonraki seminerde form hazır gelir. */
+function kisiyiHatirla() {
+  try {
+    window.localStorage.setItem(KISI_ANAHTARI, JSON.stringify({
+      adSoyad: el('k_adSoyad').value,
+      unvan: el('k_unvan').value,
+      sicilNo: el('k_sicilNo').value,
+      birim: el('k_birim').value
+    }));
+  } catch (e) { /* özel mod: yoksay */ }
+}
+
+function kisiyiGeriYukle() {
+  try {
+    var ham = window.localStorage.getItem(KISI_ANAHTARI);
+    if (!ham) return;
+    var kisi = JSON.parse(ham);
+    if (kisi.adSoyad) el('k_adSoyad').value = kisi.adSoyad;
+    if (kisi.unvan) el('k_unvan').value = kisi.unvan;
+    if (kisi.sicilNo) el('k_sicilNo').value = kisi.sicilNo;
+    if (kisi.birim) el('k_birim').value = kisi.birim;
+  } catch (e) { /* yoksay */ }
+}
+</script>

@@ -1,10 +1,16 @@
 {
   "name": "epiblok-takip",
   "version": "1.0.0",
-  "description": "Anestezi kliniği için epidural/perinöral kateter ve sinir bloğu takip uygulaması (Google Apps Script)",
+  "description": "Anestezi kliniği için Google Apps Script tabanlı iki uygulama: kateter/blok takibi (EpiBlokTakip) ve karekodlu seminer yoklaması (SeminerYoklama)",
   "private": true,
   "scripts": {
-    "test": "node test/testler.js"
+    "test": "node test/testler.js && node test/seminerTestleri.js && node test/karekodTesti.js",
+    "test:kateter": "node test/testler.js",
+    "test:seminer": "node test/seminerTestleri.js",
+    "test:karekod": "node test/karekodTesti.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "qrcode": "^1.5.4"
+  }
 }
